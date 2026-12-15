@@ -357,6 +357,32 @@ async def test_create_then_update_round_trip_with_local_actor(local_runtime, cap
     assert '"google_email":"tester@noorahealth.org"' in audit
 
 
+async def test_update_refused_for_a_type_that_is_not_commit_ready(local_runtime, monkeypatch,
+                                                                  registry):
+    """A provisional contract may preview an update but never write one (like creates)."""
+    created = await server.create_and_publish_content(
+        "subject", {"main": {"title": "Ward Round Observation", "desc": _rich("Notes")}},
+        confirm_publish=True)
+    doc_id = created["content"]["_id"]
+    provisional = replace(registry, content_types={
+        **registry.content_types,
+        "subject": replace(registry.content_types["subject"], commit_ready=False,
+                           missing_contract=("field_contract_unconfirmed",)),
+    })
+    monkeypatch.setattr(server, "_create_registry", provisional)
+
+    preview = await server.preview_content_update("subject", doc_id, {"main.title": "Renamed"})
+    assert preview["valid"] is True and preview["commit_ready"] is False
+    assert preview["resolution"]["status"] == "preview_only"
+
+    with pytest.raises(ValueError):
+        await server.update_published_content(
+            "subject", doc_id, {"main.title": "Renamed"}, confirm_update=True)
+    stored = await local_runtime.get_data({"contentTypes": ["subject"],
+                                           "findQuery": {"_id": doc_id}})
+    assert stored["data"][0]["main"]["title"] == "Ward Round Observation"
+
+
 async def test_upload_media_from_urls(local_runtime):
     result = await server.upload_media_from_urls(
         ["https://example.org/report.pdf", "https://example.org/notes.txt"], "pdf")

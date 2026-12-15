@@ -696,6 +696,7 @@ async def validate_update(
     set_fields: dict[str, Any],
     registry: CreateSchemaRegistry,
     client: KmsClientProtocol,
+    require_commit_ready: bool = False,
 ) -> ValidationResult:
     """Validate a quickUpdateContent ``$set`` against the registry and the stored doc.
 
@@ -712,6 +713,15 @@ async def validate_update(
         return ValidationResult(False, False, {"$set": candidate}, (issue,), ())
 
     errors: list[ValidationIssue] = []
+    warnings: list[ValidationIssue] = []
+    if not schema.commit_ready:
+        # Same fail-closed rule as creates: an unconfirmed field contract may preview,
+        # never write.
+        coverage_issue = _schema_coverage_issue(schema)
+        if require_commit_ready:
+            errors.append(coverage_issue)
+        else:
+            warnings.append(coverage_issue)
     schema_errors, invalid_tag_paths = _tag_schema_issues(schema)
     errors.extend(schema_errors)
     tag_references: dict[str, list[tuple[str, dict[str, Any]]]] = {}
@@ -764,5 +774,5 @@ async def validate_update(
         commit_ready=valid and schema.commit_ready,
         document={"$set": candidate},
         errors=tuple(errors),
-        warnings=(),
+        warnings=tuple(warnings),
     )

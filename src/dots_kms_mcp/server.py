@@ -1146,6 +1146,14 @@ async def get_creation_template(content_type: str | None = None) -> dict[str, An
 
 
 def _update_resolution(validation: ValidationResult) -> dict[str, Any]:
+    if validation.valid and not validation.commit_ready:
+        return {
+            "status": "preview_only",
+            "action": (
+                "Preview is valid, but updating is disabled until the technical team "
+                "completes the creation configuration for this type."
+            ),
+        }
     if validation.valid:
         return {
             "status": "ready",
@@ -1185,8 +1193,10 @@ async def preview_content_update(
         _raise_readable(exc)
     return {
         "valid": validation.valid,
+        "commit_ready": validation.commit_ready,
         "body": validation.document,
         "errors": [_issue_dict(issue) for issue in validation.errors],
+        "warnings": [_issue_dict(issue) for issue in validation.warnings],
         "actor": {"email": actor.email},
         "resolution": _update_resolution(validation),
     }
@@ -1215,7 +1225,8 @@ async def update_published_content(
     title = ""
     try:
         validation = await validate_update(
-            content_type, content_id, set_fields, registry, _client
+            content_type, content_id, set_fields, registry, _client,
+            require_commit_ready=True,
         )
         body = validation.document
         new_title = body["$set"].get("main.title") if isinstance(body.get("$set"), dict) else None
