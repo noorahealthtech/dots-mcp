@@ -848,6 +848,37 @@ def _user_write_token(actor: CreateActor) -> str | None:
     return link.token
 
 
+def _written_as(actor: CreateActor) -> dict[str, Any]:
+    """Whose DOTS account a write by this actor uses, stated for the model and user."""
+    if _dots_accounts is None:
+        return {
+            "dots_account": "shared service account",
+            "contributor_recorded_by_dots": "the shared service account",
+            "note": (
+                "This connector writes with one shared DOTS account; DOTS records it as the "
+                f"contributor. {actor.email} is kept in the connector's audit log."
+            ),
+        }
+    link = _dots_accounts.store.get(actor.subject, actor.email)
+    if link is None:
+        return {
+            "dots_account": None,
+            "contributor_recorded_by_dots": None,
+            "note": (
+                f"{actor.email} has not connected their DOTS account, so writing will be "
+                f"refused. {_RECONNECT_HINT}"
+            ),
+        }
+    return {
+        "dots_account": link.email,
+        "contributor_recorded_by_dots": link.email,
+        "note": (
+            f"The write is made with {link.email}'s own DOTS account: DOTS records them as "
+            "the contributor (meta.kp_contributed_by) and applies their role's permissions."
+        ),
+    }
+
+
 @contextlib.contextmanager
 def _writing_as(actor: CreateActor, token: str | None) -> Iterator[None]:
     """Send the enclosed write with the actor's token; forget it if DOTS rejects it."""
@@ -1030,9 +1061,10 @@ async def preview_content_creation(
     with that title is already there, so reuse it rather than duplicating it.
 
     Only registry-approved paths are accepted: system metadata such as
-    meta.kp_contributed_by cannot be overridden. The returned actor is
-    the initiating Google user; DOTS contributor attribution still belongs to the shared
-    service account. Follow the returned resolution exactly: retry once only when
+    meta.kp_contributed_by cannot be overridden. The returned actor is the initiating
+    Google user; `written_as` says whose DOTS account the write would use and so who
+    DOTS records as the contributor. Report that to the user as given; do not assume a
+    shared service account. Follow the returned resolution exactly: retry once only when
     model_retry_allowed is true; ask the user for needs_user_input; for
     needs_tech_configuration, do not retry and share the support block verbatim. Never
     invent missing facts, tags, or choice values.
@@ -1058,6 +1090,7 @@ async def preview_content_creation(
         "errors": [_issue_dict(issue) for issue in validation.errors],
         "warnings": [_issue_dict(issue) for issue in validation.warnings],
         "actor": {"email": actor.email},
+        "written_as": _written_as(actor),
         "publishes_immediately": True,
         "publication_warning": (
             "Creating this content publishes it immediately; preview does not create it."
@@ -1078,8 +1111,9 @@ async def create_and_publish_content(
     System metadata, including meta.kp_contributed_by, cannot be overridden; only
     existing tags may be referenced; attach files by passing fileData objects from
     upload_media_from_urls. Works for content records and tag types alike. The initiating
-    actor is resolved only from MCP Google OAuth, while DOTS attributes the content to
-    the shared service account. A failed or timed-out create must not be retried
+    actor is resolved only from MCP Google OAuth; `written_as` says whose DOTS account
+    made the write (with per-user DOTS sign-in, the person's own, so DOTS records them as
+    the contributor). A failed or timed-out create must not be retried
     automatically because the original request may have succeeded.
     """
     _require_create_content_type(content_type)
@@ -1147,11 +1181,8 @@ async def create_and_publish_content(
     return {
         **result,
         "actor": {"email": actor.email},
+        "written_as": _written_as(actor),
         "publishes_immediately": True,
-        "attribution_warning": (
-            "The initiating Google user is recorded in the MCP audit, but DOTS "
-            "attributes the contributor to the shared service account."
-        ),
     }
 
 
@@ -1287,6 +1318,7 @@ async def preview_content_update(
         "errors": [_issue_dict(issue) for issue in validation.errors],
         "warnings": [_issue_dict(issue) for issue in validation.warnings],
         "actor": {"email": actor.email},
+        "written_as": _written_as(actor),
         "resolution": _update_resolution(validation),
     }
 
@@ -1301,8 +1333,8 @@ async def update_published_content(
 
     Run preview_content_update first and pass confirm_update=True only after the user
     confirms. Only the named fields change and the document stays published. The
-    service account can update documents it created; editing someone else's needs
-    MODERATE permission on the type (the API answers "not authorized" otherwise).
+    writing DOTS account (see `written_as`) can update documents it created; editing
+    someone else's needs MODERATE permission on the type (the API answers "not authorized" otherwise).
     A failed or timed-out update must not be retried automatically.
     """
     _require_create_content_type(content_type)
@@ -1346,7 +1378,7 @@ async def update_published_content(
         outcome="success", content_id=content_id, error=None, status_code=200,
         event="content_update",
     )
-    return {**result, "actor": {"email": actor.email}}
+    return {**result, "actor": {"email": actor.email}, "written_as": _written_as(actor)}
 
 
 MEDIA_TYPES = {

@@ -123,6 +123,7 @@ async def test_preview_validates_without_creating(client):
         "errors": [],
         "warnings": [],
         "actor": {"email": "writer@noorahealth.org"},
+        "written_as": server._written_as(CreateActor(subject="g-1", email="writer@noorahealth.org")),
         "publishes_immediately": True,
         "publication_warning": (
             "Creating this content publishes it immediately; preview does not create it."
@@ -417,7 +418,7 @@ async def test_create_revalidates_after_independent_preview(monkeypatch, client)
     assert len(client.create_calls) == 1
 
 
-async def test_successful_create_adds_citation_and_attribution_warning(client):
+async def test_successful_create_adds_citation_and_says_who_wrote_it(client):
     result = await server.create_and_publish_content(
         "routineVisits",
         {"main": {"title": "A visit"}},
@@ -428,7 +429,8 @@ async def test_successful_create_adds_citation_and_attribution_warning(client):
         "/published-page/routineVisits?id=created-123"
     )
     assert result["actor"] == {"email": "writer@noorahealth.org"}
-    assert "service account" in result["attribution_warning"]
+    # Without per-user DOTS sign-in the shared account writes, and the result says so.
+    assert result["written_as"]["dots_account"] == "shared service account"
 
 
 async def test_success_emits_one_audit_event(monkeypatch):

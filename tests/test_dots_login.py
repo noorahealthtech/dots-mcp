@@ -312,3 +312,18 @@ def test_dots_login_needs_remote_oauth_and_a_store_path_for_a_key():
         _settings(dots_login=True, transport="streamable-http",
                   user_token_key="k").validate_dots_login(True)
     _settings().validate_dots_login(False)                     # off: nothing required
+
+
+async def test_results_say_whose_dots_account_writes(dots_runtime):
+    """The model must not claim a shared account wrote when the person's own did."""
+    preview = await server.preview_content_creation("subject", SUBJECT_DOC)
+    assert preview["written_as"]["dots_account"] is None
+    assert "not connected" in preview["written_as"]["note"]
+
+    dots_runtime.store.put("local", _link("tester@noorahealth.org"))
+    preview = await server.preview_content_creation("subject", SUBJECT_DOC)
+    assert preview["written_as"]["contributor_recorded_by_dots"] == "tester@noorahealth.org"
+    created = await server.create_and_publish_content("subject", SUBJECT_DOC, confirm_publish=True)
+    assert created["written_as"]["dots_account"] == "tester@noorahealth.org"
+    assert "attribution_warning" not in created
+    assert "service account" not in server.create_and_publish_content.__doc__.split("written_as")[0][-200:]
