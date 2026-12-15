@@ -18,6 +18,7 @@ from typing import Any, Protocol, runtime_checkable
 import httpx
 
 from .configs import merge_find_query, validate_configs
+from .dots_accounts import current_write_token
 from .errors import KmsApiError, KmsAuthError
 from .settings import Settings
 
@@ -159,11 +160,19 @@ class KmsClient:
         json_body: Any,
         params: dict[str, str] | None = None,
     ) -> httpx.Response:
-        """POST a write. Never retried: the first request may have succeeded."""
+        """POST a write. Never retried: the first request may have succeeded.
+
+        Sent with the signed-in person's own DOTS token when the server set one
+        (per-user DOTS sign-in), else with the shared service token.
+        """
+        headers = self._headers
+        user_token = current_write_token()
+        if user_token:
+            headers = {**headers, "x-auth-token": user_token}
         try:
             async with httpx.AsyncClient(timeout=self._settings.write_timeout) as client:
                 return await client.post(
-                    url, headers=self._headers, json=json_body, params=params
+                    url, headers=headers, json=json_body, params=params
                 )
         except httpx.TimeoutException as exc:
             raise KmsApiError(

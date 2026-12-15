@@ -9,8 +9,9 @@ Run as a local stdio server: ``dots-kms-mcp`` (or ``python -m dots_kms_mcp``).
 
 from __future__ import annotations
 
+import contextlib
 import sys
-from typing import Any, NoReturn
+from typing import Any, Iterator, NoReturn
 
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.fastmcp import FastMCP
@@ -20,13 +21,19 @@ from .audit import CreateActor, emit_create_audit
 from .auth import build_auth
 from .configs import build_configs, date_query, merge_find_query, tag_query
 from .create_schema import load_create_schema
+from .dots_accounts import (
+    LINK_PAGE_HEADERS,
+    build_dots_accounts,
+    render_link_page,
+    using_write_token,
+)
 from .create_validation import (
     ValidationIssue,
     ValidationResult,
     validate_create_document,
     validate_update,
 )
-from .errors import KmsError
+from .errors import KmsAuthError, KmsError
 from .getdata_client import build_client
 from .schema import (
     _cached_schema,
@@ -47,7 +54,9 @@ _settings = Settings.from_env()
 # Under the HTTP transport the connector may require OAuth (Google-delegated). Under
 # stdio there is no auth — the spec says stdio takes creds from the environment — so
 # the bridge is only built for HTTP, which also keeps the mock/stdio test path clean.
-_auth = build_auth(_settings) if _settings.is_http else None
+_dots_accounts = build_dots_accounts(_settings) if _settings.is_http else None
+_auth = build_auth(_settings, _dots_accounts) if _settings.is_http else None
+_settings.validate_dots_login(oauth_configured=_auth is not None)
 
 _fastmcp_kwargs: dict[str, Any] = {
     "instructions": (
@@ -98,6 +107,42 @@ if _auth is not None:
                 status_code=400,
             )
         return RedirectResponse(location, status_code=302)
+
+    if _dots_accounts is not None:
+        from urllib.parse import parse_qs
+
+        from starlette.responses import HTMLResponse
+
+        def _link_page(session: str, email: str, error: str | None, status: int = 200):
+            page = render_link_page(email=email, session=session, action=_auth.dots_link_path,
+                                    web_url=_settings.web_url, error=error)
+            return HTMLResponse(page, status_code=status, headers=LINK_PAGE_HEADERS)
+
+        @mcp.custom_route(_auth.dots_link_path, methods=["GET"])
+        async def _dots_link_form(request: "Request"):
+            session = request.query_params.get("session") or ""
+            email = _provider.link_session_email(session)
+            if email is None:
+                return HTMLResponse("This sign-in page has expired. Connect again from Claude.",
+                                    status_code=400, headers=LINK_PAGE_HEADERS)
+            return _link_page(session, email, None)
+
+        @mcp.custom_route(_auth.dots_link_path, methods=["POST"])
+        async def _dots_link_submit(request: "Request"):
+            # Parsed by hand to avoid a python-multipart dependency; the form is tiny.
+            form = parse_qs((await request.body())[:8192].decode("utf-8", "replace"))
+            session = (form.get("session") or [""])[0]
+            password = (form.get("password") or [""])[0]
+            skip = (form.get("choice") or [""])[0] == "skip"
+            email = _provider.link_session_email(session)
+            outcome = await _provider.complete_dots_link(session, password, skip)
+            del password, form
+            if outcome.redirect:
+                return RedirectResponse(outcome.redirect, status_code=303)
+            if email is None or _provider.link_session_email(session) is None:
+                return HTMLResponse(outcome.error or "Expired", status_code=400,
+                                    headers=LINK_PAGE_HEADERS)
+            return _link_page(session, email, outcome.error, status=401)
 
 _client = build_client(_settings)
 _create_registry = (
@@ -779,6 +824,48 @@ def _require_create_actor() -> CreateActor:
     return CreateActor(subject=subject, email=identity.email)
 
 
+_RECONNECT_HINT = (
+    "Reconnect the Dots KMS connector (disconnect and connect again in your Claude "
+    "settings) and enter your DOTS password when asked."
+)
+
+
+def _user_write_token(actor: CreateActor) -> str | None:
+    """The actor's own DOTS token for a write, when per-user DOTS sign-in is on.
+
+    Returns None when it is off (writes use the shared token, as before). When it is
+    on, a write without a connected DOTS account is refused rather than falling back
+    to the shared token, so nothing is ever written under someone else's name.
+    """
+    if _dots_accounts is None:
+        return None
+    link = _dots_accounts.store.get(actor.subject, actor.email)
+    if link is None:
+        raise ValueError(
+            f"Your DOTS account ({actor.email}) is not connected, so you can search and "
+            f"read but not create or edit. {_RECONNECT_HINT}"
+        )
+    return link.token
+
+
+@contextlib.contextmanager
+def _writing_as(actor: CreateActor, token: str | None) -> Iterator[None]:
+    """Send the enclosed write with the actor's token; forget it if DOTS rejects it."""
+    try:
+        with using_write_token(token):
+            yield
+    except KmsAuthError as exc:
+        if token is not None and _dots_accounts is not None and "token" in str(
+            getattr(exc, "detail", "") or exc
+        ).lower():
+            _dots_accounts.store.drop(actor.subject)
+            raise ValueError(
+                f"DOTS no longer accepts your sign-in (it may have expired or your password "
+                f"changed). {_RECONNECT_HINT}"
+            ) from exc
+        raise
+
+
 def _require_create_content_type(content_type: str) -> None:
     if not _settings.create_allows(content_type):
         raise ValueError(f"{content_type} is not enabled for content creation")
@@ -1001,6 +1088,7 @@ async def create_and_publish_content(
             "Immediate publication requires confirm_publish=True after a successful preview"
         )
     actor = _require_create_actor()
+    user_token = _user_write_token(actor)
     if _create_registry is None:
         raise ValueError("Content creation registry is unavailable")
 
@@ -1028,7 +1116,8 @@ async def create_and_publish_content(
             )
             raise ValueError(error)
 
-        result = await _client.create_and_publish(content_type, validation.document)
+        with _writing_as(actor, user_token):
+            result = await _client.create_and_publish(content_type, validation.document)
     except KmsError as exc:
         emit_create_audit(
             actor=actor,
@@ -1220,6 +1309,7 @@ async def update_published_content(
     if not confirm_update:
         raise ValueError("Updating requires confirm_update=True after a successful preview")
     actor = _require_create_actor()
+    user_token = _user_write_token(actor)
     registry = _require_registry()
     body: dict[str, Any] = {"$set": set_fields}
     title = ""
@@ -1239,7 +1329,8 @@ async def update_published_content(
                 status_code=None, event="content_update",
             )
             raise ValueError(error)
-        result = await _client.quick_update(content_type, content_id, body)
+        with _writing_as(actor, user_token):
+            result = await _client.quick_update(content_type, content_id, body)
     except KmsError as exc:
         emit_create_audit(
             actor=actor, content_type=content_type, title=title, document=body,
@@ -1283,7 +1374,8 @@ async def upload_media_from_urls(
     trim these objects. Uploaded files are publicly served, so never upload anything
     private.
     """
-    _require_create_actor()
+    actor = _require_create_actor()
+    user_token = _user_write_token(actor)
     if media_type not in MEDIA_TYPES:
         raise ValueError(f"media_type must be one of {', '.join(MEDIA_TYPES)}")
     if not isinstance(urls, list) or not urls:
@@ -1295,7 +1387,8 @@ async def upload_media_from_urls(
         raise ValueError(f"Not an http(s) URL: {bad[0]!r}")
     configs = {"folderName": folder_name or MEDIA_TYPES[media_type], "mediaType": media_type}
     try:
-        results = await _client.upload_media(configs, urls)
+        with _writing_as(actor, user_token):
+            results = await _client.upload_media(configs, urls)
     except KmsError as exc:
         _raise_readable(exc)
     file_data = [r["fileData"] for r in results if r.get("status") == "success" and isinstance(r.get("fileData"), dict)]

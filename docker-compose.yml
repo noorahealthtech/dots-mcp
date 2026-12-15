@@ -24,9 +24,14 @@ services:
       KMS_CREATE_ENABLED: "1"
       KMS_CREATE_CONTENT_TYPES: programmaticAssetsTemplates,routineVisits
       KMS_CREATE_SCHEMA_PATH: /run/secrets/kms_create_schema.json
+      # Per-user DOTS sign-in: set KMS_DOTS_LOGIN=1 and KMS_USER_TOKEN_KEY in .env.
+      # The encrypted per-user tokens live on the volume below, so sign-ins survive
+      # redeploys.
+      KMS_USER_TOKEN_STORE: /data/dots_tokens.enc
     volumes:
       # Provisional and fail-closed. Edit the host file, then restart the service.
       - "./kms_create_schema.json:/run/secrets/kms_create_schema.json:ro"
+      - "dots-user-tokens:/data"
     ports:
       # Loopback only — NOT publicly exposed. Your host nginx proxies to http://127.0.0.1:8900.
       # (If nginx runs in this same compose instead, drop this and proxy to http://dots-kms-mcp:8900.)
@@ -38,3 +43,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+volumes:
+  dots-user-tokens:

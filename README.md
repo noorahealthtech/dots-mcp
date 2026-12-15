@@ -64,6 +64,9 @@ cp .env.example .env
 | `KMS_CREATE_SCHEMA_PATH` | packaged registry (from templates) | Path to an alternative creation registry. |
 | `KMS_CREATE_LOCAL_ACTOR` | *(none)*                         | Staging/dev only: enables writes over stdio, recording this email as the actor. |
 | `KMS_WRITE_TIMEOUT` | `90`                                  | Timeout (seconds) for create/update/upload calls. |
+| `KMS_DOTS_LOGIN` | `0`                                      | Remote only: after Google, ask for the person's DOTS password and make their writes with their own DOTS token. |
+| `KMS_USER_TOKEN_KEY` | *(none)*                             | Fernet key encrypting stored per-user DOTS tokens. Unset = memory only. |
+| `KMS_USER_TOKEN_STORE` | *(none)*                           | File for the encrypted per-user tokens (needed with a key). |
 
 **Auto-mock:** with no `KMS_AUTH_TOKEN`/`KMS_TENANT`, the server logs (to stderr)
 that it's in mock mode and serves sample data. Set both vars (and optionally
@@ -319,8 +322,9 @@ and can't be overridden to reveal drafts. Set `KMS_PUBLISHED_ONLY=0` to expose e
 
 The write tools follow the DOTS API documentation (`platformBuilder/apiDocumentation`):
 `createAndPublishContent`, `quickUpdateContent` and `uploadMediaToGCS`. They are
-disabled by default and publish immediately. All users of a connector share the DOTS
-service account and its **60 write requests/minute** limit.
+disabled by default and publish immediately. Unless per-user DOTS sign-in is on (see
+below), all users of a connector write as the shared DOTS service account and share
+its **60 write requests/minute** limit.
 
 | Tool | API | What it does |
 |---|---|---|
@@ -352,6 +356,35 @@ Shapes follow the API docs' *Reference - Field Types*: rich text is
 `{_id, display}`. Person tags are checked against the users endpoint the web app's
 picker uses (`/api/users/getAllUsers`, read-only), because `getData`'s `profileTypes`
 returns nothing for API tokens.
+
+### Per-user DOTS sign-in (write as yourself)
+
+With `KMS_DOTS_LOGIN=1` (remote only), connecting the connector has one extra step
+after Google: a page on this server asks for the person's **DOTS password**. The DOTS
+email is not typed; it is fixed to the verified Google email, so a Google login can
+only be tied to the DOTS account with the same address. The password goes straight to
+`POST /api/auth/login` and is discarded; only the token DOTS returns (valid 100 days)
+is kept, keyed to the Google account.
+
+- **Writes** (create, update, upload) are sent with that person's token, so DOTS
+  records them as the contributor and applies *their* permissions (e.g. editing
+  someone else's record needs MODERATE on that type). A person who has not connected
+  DOTS can still search and read, but writes are refused; there is no fallback to the
+  shared token.
+- **Reads** keep the shared service token and the published-only filter, unchanged.
+- People who joined DOTS with Google have no password: they set one once with
+  "Forgot password" on the knowledge platform. "Skip, read only" on the page connects
+  without DOTS.
+- Tokens are encrypted at rest with `KMS_USER_TOKEN_KEY` (a Fernet key) in
+  `KMS_USER_TOKEN_STORE` (`/data/dots_tokens.enc` on a Docker volume in
+  `docker-compose.yml`), so they survive restarts; without a key they live in memory
+  and everyone signs in to DOTS again after a restart. A token DOTS rejects, or one
+  within a day of expiry, is dropped and the person is asked to reconnect.
+
+```bash
+KMS_DOTS_LOGIN=1
+KMS_USER_TOKEN_KEY=...   # uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
 
 ### Enabling writes
 

@@ -37,6 +37,8 @@ UPLOAD_MEDIA_PATH = "/api/media/uploadMediaToGCS"
 # only to confirm a referenced person (nooraUsers tag) exists, since getData's
 # profileTypes returns nothing for API tokens.
 USERS_LOOKUP_PATH = "/api/users/getAllUsers"
+# Email + password -> that user's own token (JWT, valid 100 days).
+LOGIN_PATH = "/api/auth/login"
 DEFAULT_TIMEOUT = 30.0
 # Writes index the document and may fetch remote files, so they get longer.
 DEFAULT_WRITE_TIMEOUT = 90.0
@@ -92,6 +94,14 @@ class Settings:
     # actor in the audit log. Unset = writes need the remote OAuth connector.
     create_local_actor: str | None = None
     write_timeout: float = DEFAULT_WRITE_TIMEOUT
+    # Per-user DOTS sign-in (remote only): after Google login, staff enter their DOTS
+    # password once; their own token then makes every write, so DOTS records them as
+    # the author and enforces their permissions. Reads keep the shared token.
+    dots_login: bool = False
+    # Fernet key that encrypts the stored per-user tokens at rest. Unset = tokens are
+    # kept in memory only (everyone re-enters the password after a restart).
+    user_token_key: str | None = None
+    user_token_store_path: str | None = None
 
     @property
     def getdata_url(self) -> str:
@@ -108,6 +118,10 @@ class Settings:
     @property
     def users_lookup_url(self) -> str:
         return self.base_url.rstrip("/") + USERS_LOOKUP_PATH
+
+    @property
+    def login_url(self) -> str:
+        return self.base_url.rstrip("/") + LOGIN_PATH
 
     @property
     def upload_media_url(self) -> str:
@@ -144,6 +158,14 @@ class Settings:
         if not self.create_content_types:
             raise ValueError("Content creation requires a content type allowlist")
 
+    def validate_dots_login(self, oauth_configured: bool) -> None:
+        if not self.dots_login:
+            return
+        if not (self.is_http and oauth_configured):
+            raise ValueError("KMS_DOTS_LOGIN needs the remote transport with Google OAuth")
+        if self.user_token_key and not self.user_token_store_path:
+            raise ValueError("KMS_USER_TOKEN_KEY needs KMS_USER_TOKEN_STORE (a file path)")
+
     @classmethod
     def from_env(cls, *, load_env_file: bool = True) -> "Settings":
         if load_env_file:
@@ -176,6 +198,10 @@ class Settings:
             )
         except ValueError:
             write_timeout = DEFAULT_WRITE_TIMEOUT
+
+        dots_login = _env_bool(os.environ.get("KMS_DOTS_LOGIN")) is True
+        user_token_key = (os.environ.get("KMS_USER_TOKEN_KEY") or "").strip() or None
+        user_token_store_path = (os.environ.get("KMS_USER_TOKEN_STORE") or "").strip() or None
 
         timeout_raw = (os.environ.get("KMS_TIMEOUT") or "").strip()
         try:
@@ -236,6 +262,9 @@ class Settings:
             create_schema_path=create_schema_path,
             create_local_actor=create_local_actor,
             write_timeout=write_timeout,
+            dots_login=dots_login,
+            user_token_key=user_token_key,
+            user_token_store_path=user_token_store_path,
         )
         settings._warn_if_inconsistent()
         return settings

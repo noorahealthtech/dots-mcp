@@ -28,7 +28,8 @@ COPY . .
 RUN uv sync --frozen --no-dev
 
 # Drop privileges.
-RUN useradd --create-home app && chown -R app /app
+RUN useradd --create-home app && chown -R app /app \
+    && mkdir -p /data && chown app /data
 USER app
 
 ENV KMS_TRANSPORT=streamable-http \

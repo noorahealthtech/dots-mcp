@@ -17,7 +17,8 @@ os.environ["KMS_MOCK"] = "1"
 # Same for the write settings: a local .env pointed at staging (KMS_CREATE_* and the
 # local actor) must not switch creation on inside the test process.
 for _key in ("KMS_CREATE_ENABLED", "KMS_CREATE_CONTENT_TYPES", "KMS_CREATE_SCHEMA_PATH",
-             "KMS_CREATE_LOCAL_ACTOR", "KMS_TRANSPORT", "KMS_PUBLISHED_ONLY"):
+             "KMS_CREATE_LOCAL_ACTOR", "KMS_TRANSPORT", "KMS_PUBLISHED_ONLY",
+             "KMS_DOTS_LOGIN", "KMS_USER_TOKEN_KEY", "KMS_USER_TOKEN_STORE"):
     os.environ[_key] = ""
 os.environ["KMS_SCHEMA_PATH"] = str(
     Path(__file__).resolve().parent.parent
