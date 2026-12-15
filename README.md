@@ -381,6 +381,13 @@ refuses a `prod` host): creates a Subject tag, checks the duplicate guard, uploa
 PDF by URL, creates a Routine Visit with tags, a person, the PDF and rich text, updates
 it, renames the tag and reads everything back. Its records are titled `[MCP smoke] ...`.
 
+`scripts/staging_all_types_smoke.py` goes wider: for every creatable content and tag
+type it builds a record that fills every field the form shows (one record per choice
+for forms that change with a choice, e.g. each Learning Report type), creates it,
+reads it back and updates it. Pass type ids to limit it, e.g.
+`uv run python scripts/staging_all_types_smoke.py reports routineVisits`. It is
+throttled under the 60 requests/minute limit, so a full run takes several minutes.
+
 ### Flow
 
 ```text

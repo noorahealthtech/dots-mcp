@@ -71,7 +71,8 @@ Deploy = Docker Compose (`docker-compose.yml` at root) behind your own nginx; se
   display; hidden fields rejected; tags verified to exist; person tags via
   `client.get_users`). Server tools: `get_creation_template`, `preview_content_creation`,
   `create_and_publish_content`, `preview_content_update`, `update_published_content`,
-  `upload_media_from_urls`. `scripts/staging_write_smoke.py` = live end-to-end check.
+  `upload_media_from_urls`. `scripts/staging_write_smoke.py` = live end-to-end check;
+  `scripts/staging_all_types_smoke.py` = create/read/update every type and form variant.
 - `settings.py` — `Settings.from_env()`; auto-mock when creds absent. Also carries the
   transport knobs (`transport`/`host`/`port`/`stateless_http`/`json_response`, env
   `KMS_TRANSPORT`/`KMS_HOST`/`KMS_PORT`/…) and `is_http`.
