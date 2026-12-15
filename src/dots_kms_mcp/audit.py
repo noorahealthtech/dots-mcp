@@ -40,13 +40,14 @@ def emit_create_audit(
     content_id: str | None,
     error: str | None,
     status_code: int | None,
+    event: str = "content_create",
 ) -> None:
     canonical_document = json.dumps(
         document, sort_keys=True, separators=(",", ":"), ensure_ascii=False
     )
     event = {
         "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        "event": "content_create",
+        "event": event,
         "google_subject": actor.subject,
         "google_email": actor.email,
         "content_type": content_type,

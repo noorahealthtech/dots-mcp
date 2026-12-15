@@ -599,6 +599,7 @@ def _registration_subprocess_env(**overrides):
             "KMS_CREATE_ENABLED": "0",
             "KMS_CREATE_CONTENT_TYPES": "",
             "KMS_CREATE_SCHEMA_PATH": "",
+            "KMS_CREATE_LOCAL_ACTOR": "",
             "KMS_TRANSPORT": "stdio",
             "GOOGLE_CLIENT_ID": "",
             "GOOGLE_CLIENT_SECRET": "",

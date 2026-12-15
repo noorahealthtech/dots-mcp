@@ -149,7 +149,7 @@ DOCUMENTED_FIELD_COMPONENTS = {
         "tags.teams": "TagsInputMulti",
         "tags.nooraUsers": "TagsInputMulti",
         "main.learningStory": "LexicalTextEditor",
-        "main.testimonials": "Repeater",
+        "main.successStory_testimonialsNew": "LexicalTextEditor",
         "main.uploadImagesRelatedToThisActivity": "ImageInput",
         "main.linkToVideoDocumentation": "URLInput",
     },
@@ -213,6 +213,7 @@ def test_packaged_create_schema_contains_documented_contract():
             path: rule.component for path, rule in schema.fields.items()
         }
         for content_type, schema in registry.content_types.items()
+        if schema.kind == "content"
     }
     assert actual == DOCUMENTED_FIELD_COMPONENTS
     routine = registry.content_types["routineVisits"]
@@ -225,16 +226,39 @@ def test_non_input_components_are_explicitly_not_writable():
     static = registry.content_types["researchAndEvaluationReports"].fields[
         "main.enterTheTitleOfTheFinalDocumentManuscript"
     ]
-    repeater = registry.content_types["successStory"].fields["main.testimonials"]
+    testimonials = registry.content_types["successStory"].fields[
+        "main.successStory_testimonialsNew"
+    ]
     assert static.writable is False
-    assert repeater.writable is False
+    assert static.required is False
+    assert testimonials.writable is True
+    assert testimonials.component == "LexicalTextEditor"
 
 
-def test_packaged_registry_fails_closed_until_contract_is_complete():
+def test_packaged_registry_is_generated_from_live_templates():
+    """The packaged registry comes from GET /api/tpl/getAllTpls (build_create_schema.py)."""
     registry = load_create_schema(None)
     routine = registry.content_types["routineVisits"]
-    assert routine.commit_ready is False
-    assert "choice_options:main.visitType" in routine.missing_contract
+    assert routine.commit_ready is True
+    assert routine.missing_contract == ()
+    assert ("facilityVisit", "Facility visit") in routine.fields["main.visitType"].options
+    assert {p for p, r in routine.fields.items() if r.required} == {
+        "main.title", "main.date", "main.visitType", "main.author",
+        "tags.country", "tags.states", "tags.districts", "tags.stakeholder",
+    }
+    attendees = routine.fields["main.attendees"].show_when
+    assert attendees is not None
+    assert (attendees.path, attendees.any_of) == ("main.visitType", ("newLaunch",))
+
+    reports = registry.content_types["reports"]
+    feedback = reports.fields["main.typeOfFeedbackTestingReport"]
+    assert feedback.required is True
+    assert feedback.show_when.any_of == ("feedbackTesting",)
+
+    # Tag collections are creatable too (createAndPublishContent on a tag type).
+    assert registry.content_types["subject"].kind == "tag"
+    assert registry.content_types["facility"].fields["tags.country"].required is True
+    assert all(schema.commit_ready for schema in registry.content_types.values())
 
 
 def test_provisional_deployment_registry_is_scoped_and_fails_closed():

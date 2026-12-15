@@ -153,6 +153,66 @@ class MockKmsClient:
         self._created[(content_type, doc_id)] = created
         return {"content": copy.deepcopy(created)}
 
+    async def quick_update(
+        self, content_type: str, content_id: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        stored = self._created.get((content_type, content_id))
+        if stored is None:
+            from .errors import KmsApiError
+
+            raise KmsApiError(
+                "quickUpdateContent returned errors",
+                errors=[{"name": "Error", "msg": f"Couldn't find this {content_type}"}],
+                status_code=404,
+            )
+        for path, value in (body.get("$set") or {}).items():
+            section, _, key = path.partition(".")
+            target = stored.setdefault(section, {})
+            if value is None:
+                target.pop(key, None)
+            else:
+                target[key] = copy.deepcopy(value)
+        self._create_sequence += 1
+        stored["kp_date_last_saved"] = _iso(self._create_sequence)
+        return {"content": copy.deepcopy(stored)}
+
+    async def upload_media(
+        self, configs: dict[str, Any], urls: list[str]
+    ) -> list[dict[str, Any]]:
+        folder = configs.get("folderName", "files")
+        results: list[dict[str, Any]] = []
+        for url in urls:
+            filename = url.rstrip("/").rsplit("/", 1)[-1] or "file"
+            ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+            if ext in {"txt", "exe"}:
+                results.append(
+                    {"status": "error", "message": "general_invalidFileFormat",
+                     "fileName": filename}
+                )
+                continue
+            name = f"mock/{folder}/{_object_id(url)[:8]}_{filename}"
+            results.append(
+                {
+                    "status": "success",
+                    "fileData": {
+                        "name": name,
+                        "bucket": "mock-bucket",
+                        "contentType": "application/pdf" if ext == "pdf" else "image/jpeg",
+                        "size": 1024,
+                        "publicUrl": f"https://storage.example.test/mock-bucket/{name}",
+                        "originalFilename": filename,
+                        "mediaHost": "gcs",
+                        "format": ext or "jpeg",
+                    },
+                }
+            )
+        return results
+
+    async def get_users(
+        self, profile_type: str, ids: list[str]
+    ) -> list[dict[str, Any]]:
+        return [{"_id": user_id, "name": f"Mock User {user_id[-4:]}"} for user_id in ids]
+
     async def get_data(self, configs: dict[str, Any]) -> dict[str, Any]:
         # Behave like the real API on the content/profile invariant.
         validate_configs(configs)

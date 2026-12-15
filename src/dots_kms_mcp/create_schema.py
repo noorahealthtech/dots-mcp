@@ -9,6 +9,15 @@ from pathlib import Path
 from typing import Any, Literal
 
 Cardinality = Literal["single", "multi"]
+Kind = Literal["content", "tag"]
+
+
+@dataclass(frozen=True)
+class ShowWhen:
+    """Field is shown (and only then required) when ``path``'s choice is in ``any_of``."""
+
+    path: str
+    any_of: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -20,6 +29,7 @@ class FieldRule:
     cardinality: Cardinality | None = None
     collection_id: str | None = None
     options: tuple[tuple[str, str], ...] = ()
+    show_when: ShowWhen | None = None
 
 
 @dataclass(frozen=True)
@@ -36,6 +46,9 @@ class ContentCreateSchema:
     missing_contract: tuple[str, ...]
     fields: dict[str, FieldRule]
     conditional_requirements: tuple[ConditionalRequirement, ...]
+    # "content" = a publishing type (reports, routineVisits, ...); "tag" = a tag
+    # collection (country, subject, facility, ...). Tags are created the same way.
+    kind: Kind = "content"
 
 
 @dataclass(frozen=True)
@@ -75,6 +88,9 @@ def _parse_registry(raw: Any) -> CreateSchemaRegistry:
         if not isinstance(content_type, str) or not isinstance(schema_raw, dict):
             raise ValueError("Each content type must map a string id to an object")
 
+        kind = schema_raw.get("kind", "content")
+        if kind not in ("content", "tag"):
+            raise ValueError(f"{content_type}.kind must be content or tag")
         commit_ready = schema_raw.get("commit_ready")
         missing_contract_raw = schema_raw.get("missing_contract")
         fields_raw = schema_raw.get("fields")
@@ -111,6 +127,15 @@ def _parse_registry(raw: Any) -> CreateSchemaRegistry:
                         "when commit_ready"
                     )
 
+        for field in fields.values():
+            if field.show_when is not None:
+                target = fields.get(field.show_when.path)
+                if target is None or target.component not in ("RadioList", "CheckboxList"):
+                    raise ValueError(
+                        f"{content_type}.{field.path}.show_when must reference a "
+                        "configured choice field"
+                    )
+
         conditionals = tuple(
             _parse_conditional(content_type, index, conditional_raw)
             for index, conditional_raw in enumerate(conditionals_raw)
@@ -129,6 +154,7 @@ def _parse_registry(raw: Any) -> CreateSchemaRegistry:
             missing_contract=tuple(missing_contract_raw),
             fields=fields,
             conditional_requirements=conditionals,
+            kind=kind,
         )
 
     return CreateSchemaRegistry(version=version, content_types=content_types)
@@ -148,6 +174,7 @@ def _parse_field(content_type: str, path: Any, raw: Any) -> FieldRule:
     cardinality = raw.get("cardinality")
     collection_id = raw.get("collection_id")
     options_raw = raw.get("options", [])
+    show_when_raw = raw.get("show_when")
     prefix = f"{content_type}.{path}"
     if not isinstance(component, str) or not component:
         raise ValueError(f"{prefix}.component must be a non-empty string")
@@ -174,6 +201,17 @@ def _parse_field(content_type: str, path: Any, raw: Any) -> FieldRule:
             )
         options.append((value, display))
 
+    show_when: ShowWhen | None = None
+    if show_when_raw is not None:
+        if (
+            not isinstance(show_when_raw, dict)
+            or not isinstance(show_when_raw.get("path"), str)
+            or not _is_string_list(show_when_raw.get("any_of"))
+            or not show_when_raw["any_of"]
+        ):
+            raise ValueError(f"{prefix}.show_when requires path and a non-empty any_of")
+        show_when = ShowWhen(show_when_raw["path"], tuple(show_when_raw["any_of"]))
+
     return FieldRule(
         path=path,
         component=component,
@@ -182,6 +220,7 @@ def _parse_field(content_type: str, path: Any, raw: Any) -> FieldRule:
         cardinality=cardinality,
         collection_id=collection_id,
         options=tuple(options),
+        show_when=show_when,
     )
 
 

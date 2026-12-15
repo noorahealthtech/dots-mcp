@@ -37,6 +37,18 @@ class KmsClientProtocol(Protocol):
         self, content_type: str, document: dict[str, Any]
     ) -> dict[str, Any]: ...
 
+    async def quick_update(
+        self, content_type: str, content_id: str, body: dict[str, Any]
+    ) -> dict[str, Any]: ...
+
+    async def upload_media(
+        self, configs: dict[str, Any], urls: list[str]
+    ) -> list[dict[str, Any]]: ...
+
+    async def get_users(
+        self, profile_type: str, ids: list[str]
+    ) -> list[dict[str, Any]]: ...
+
 
 def build_client(settings: Settings) -> KmsClientProtocol:
     """Return a mock or real client based on ``settings.mock``.
@@ -88,6 +100,21 @@ class PublishedOnlyClient:
     ) -> dict[str, Any]:
         return await self._inner.create_and_publish(content_type, document)
 
+    async def quick_update(
+        self, content_type: str, content_id: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        return await self._inner.quick_update(content_type, content_id, body)
+
+    async def upload_media(
+        self, configs: dict[str, Any], urls: list[str]
+    ) -> list[dict[str, Any]]:
+        return await self._inner.upload_media(configs, urls)
+
+    async def get_users(
+        self, profile_type: str, ids: list[str]
+    ) -> list[dict[str, Any]]:
+        return await self._inner.get_users(profile_type, ids)
+
 
 class KmsClient:
     """Real client for getData and create-and-publish operations."""
@@ -124,34 +151,119 @@ class KmsClient:
 
         return self._parse_response(response, "getData")
 
-    async def create_and_publish(
-        self, content_type: str, document: dict[str, Any]
-    ) -> dict[str, Any]:
+    async def _post_write(
+        self,
+        url: str,
+        operation: str,
+        *,
+        json_body: Any,
+        params: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        """POST a write. Never retried: the first request may have succeeded."""
         try:
-            async with httpx.AsyncClient(timeout=self._settings.timeout) as client:
-                response = await client.post(
-                    self._settings.create_url(content_type),
-                    headers=self._headers,
-                    json=document,
+            async with httpx.AsyncClient(timeout=self._settings.write_timeout) as client:
+                return await client.post(
+                    url, headers=self._headers, json=json_body, params=params
                 )
         except httpx.TimeoutException as exc:
             raise KmsApiError(
-                "Request to createAndPublishContent timed out; outcome may be unknown. "
+                f"Request to {operation} timed out; outcome may be unknown. "
                 f"Do not retry automatically: {exc}"
             ) from exc
         except httpx.HTTPError as exc:
             raise KmsApiError(
-                "HTTP error calling createAndPublishContent; outcome may be unknown. "
+                f"HTTP error calling {operation}; outcome may be unknown. "
                 f"Do not retry automatically: {exc}"
             ) from exc
 
-        payload = self._parse_response(response, "createAndPublishContent")
+    async def create_and_publish(
+        self, content_type: str, document: dict[str, Any]
+    ) -> dict[str, Any]:
+        operation = "createAndPublishContent"
+        response = await self._post_write(
+            self._settings.create_url(content_type), operation, json_body=document
+        )
+        payload = self._parse_response(response, operation)
         if not isinstance(payload.get("content"), dict):
             raise KmsApiError(
-                "Unexpected createAndPublishContent response "
+                f"Unexpected {operation} response "
                 f"(HTTP {response.status_code}): expected a content object."
             )
         return payload
+
+    async def quick_update(
+        self, content_type: str, content_id: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        operation = "quickUpdateContent"
+        response = await self._post_write(
+            self._settings.quick_update_url(content_type, content_id),
+            operation,
+            json_body=body,
+        )
+        payload = self._parse_response(response, operation)
+        if not isinstance(payload.get("content"), dict):
+            raise KmsApiError(
+                f"Unexpected {operation} response "
+                f"(HTTP {response.status_code}): expected a content object."
+            )
+        return payload
+
+    async def upload_media(
+        self, configs: dict[str, Any], urls: list[str]
+    ) -> list[dict[str, Any]]:
+        """uploadMediaToGCS in its URL mode: the platform fetches each URL itself.
+
+        ``configs`` travels as a JSON-stringified query parameter; the body is
+        ``{"urls": [...]}``. The response is one entry per URL, in order, each
+        ``{status: "success", fileData}`` or ``{status: "error", message, fileName}``.
+        """
+        operation = "uploadMediaToGCS"
+        response = await self._post_write(
+            self._settings.upload_media_url,
+            operation,
+            json_body={"urls": urls},
+            params={"configs": json.dumps(configs, separators=(",", ":"))},
+        )
+        if response.status_code == 200:
+            try:
+                payload = response.json()
+            except (json.JSONDecodeError, ValueError):
+                payload = None
+            if isinstance(payload, list):
+                return [item for item in payload if isinstance(item, dict)]
+        self._parse_response(response, operation)  # raises on API errors
+        raise KmsApiError(
+            f"Unexpected {operation} response (HTTP {response.status_code}): "
+            "expected an array of per-file results."
+        )
+
+    async def get_users(
+        self, profile_type: str, ids: list[str]
+    ) -> list[dict[str, Any]]:
+        """Look users up by _id; returns only ``{_id, name}`` for each match."""
+        operation = "getAllUsers"
+        params = {
+            "findQuery": json.dumps({"profileType": profile_type, "_id": {"$in": ids}}),
+            "projection": json.dumps({"name": 1}),
+            "limit": str(len(ids)),
+        }
+        try:
+            async with httpx.AsyncClient(timeout=self._settings.timeout) as client:
+                response = await client.get(
+                    self._settings.users_lookup_url, headers=self._headers, params=params
+                )
+        except httpx.HTTPError as exc:
+            raise KmsApiError(f"HTTP error calling {operation}: {exc}") from exc
+        payload = self._parse_response(response, operation)
+        users = payload.get("data")
+        if not isinstance(users, list):
+            raise KmsApiError(f"Unexpected {operation} response: expected data array.")
+        # Keep only what verification needs; never pass other profile fields along.
+        return [
+            {"_id": user.get("_id"), "name": user.get("name")}
+            for user in users
+            if isinstance(user, dict)
+        ]
 
     @staticmethod
     def _parse_response(

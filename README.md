@@ -59,9 +59,11 @@ cp .env.example .env
 | `KMS_BASE_URL`    | `https://okf-be-prod-dot-ok-framework.el.r.appspot.com` | API host; the `/api/discovery/getData` path is appended. |
 | `KMS_SCHEMA_PATH` | bundled default                        | Path to your `kms_schema.json` (see below). |
 | `KMS_TIMEOUT`     | `30`                                   | Request timeout (seconds). |
-| `KMS_CREATE_ENABLED` | `0`                                | Register the create tools. Requires authenticated Streamable HTTP. |
-| `KMS_CREATE_CONTENT_TYPES` | *(none)*                       | Required comma-separated allowlist when creation is enabled. |
-| `KMS_CREATE_SCHEMA_PATH` | packaged fail-closed registry     | Path to a reviewed, authoritative creation registry. |
+| `KMS_CREATE_ENABLED` | `0`                                | Register the write tools. Requires authenticated Streamable HTTP, or `KMS_CREATE_LOCAL_ACTOR` under stdio. |
+| `KMS_CREATE_CONTENT_TYPES` | *(none)*                       | Required comma-separated allowlist when writes are enabled; `*` = every registry type. |
+| `KMS_CREATE_SCHEMA_PATH` | packaged registry (from templates) | Path to an alternative creation registry. |
+| `KMS_CREATE_LOCAL_ACTOR` | *(none)*                         | Staging/dev only: enables writes over stdio, recording this email as the actor. |
+| `KMS_WRITE_TIMEOUT` | `90`                                  | Timeout (seconds) for create/update/upload calls. |
 
 **Auto-mock:** with no `KMS_AUTH_TOKEN`/`KMS_TENANT`, the server logs (to stderr)
 that it's in mock mode and serves sample data. Set both vars (and optionally
@@ -313,58 +315,86 @@ defaults to **published-only** (`kp_published_status == "published"`) so unpubli
 (~73% of docs) aren't exposed org-wide. It applies to content queries (profiles untouched)
 and can't be overridden to reveal drafts. Set `KMS_PUBLISHED_ONLY=0` to expose everything.
 
-## Create and publish content
+## Create, update and attach (write tools)
 
-Content creation is an optional, create-only capability for authenticated remote
-connectors. It is disabled by default, works only with `KMS_TRANSPORT=streamable-http`
-and configured Google OAuth, and publishes immediately. It is not available over stdio
-or unauthenticated HTTP. All connector users share the DOTS service account and its
-**60 create requests/minute** API limit.
+The write tools follow the DOTS API documentation (`platformBuilder/apiDocumentation`):
+`createAndPublishContent`, `quickUpdateContent` and `uploadMediaToGCS`. They are
+disabled by default and publish immediately. All users of a connector share the DOTS
+service account and its **60 write requests/minute** limit.
 
-Activate it only after preparing a reviewed registry:
+| Tool | API | What it does |
+|---|---|---|
+| `get_creation_template` | — | Lists creatable types (kind `content` or `tag`); for one type, every field path with its component, required flag, legal choice values, tag type and `only_when` condition. |
+| `preview_content_creation` | — | Validates a candidate (shapes, required/conditional fields, choices, that referenced tags exist, duplicate tag titles). Never writes. |
+| `create_and_publish_content` | `createAndPublishContent` | Revalidates and publishes, only with `confirm_publish=true`. Works for content records **and tags** (subject, facility, districts, ...). |
+| `preview_content_update` | — | Validates a `$set` of dot paths against the template and checks the document exists and is published. |
+| `update_published_content` | `quickUpdateContent` | Applies the `$set` in place, only with `confirm_update=true`. Tag and rich-text fields are replaced whole; `null` clears an optional field. |
+| `upload_media_from_urls` | `uploadMediaToGCS` (URL mode) | The platform fetches public URLs and returns `fileData`; put that list unchanged into an `ImageInput`/`PDFInput` field. |
+
+### Where the field contract comes from
+
+The registry (`src/dots_kms_mcp/data/kms_create_schema.default.json`) is **generated
+from the platform's own form templates** (`GET /api/tpl/getAllTpls`, the same data the
+web app renders its create forms from), so required fields, choice options, tag types
+and display conditions match what a person filling the form sees. Fields that a form
+only shows for some choices (e.g. Learning Reports' Co-Creation fields, Routine Visits'
+New-launch fields) carry `show_when`: they are required only when shown and rejected
+when hidden. Regenerate after a template change:
+
+```bash
+uv run python scripts/build_create_schema.py --out src/dots_kms_mcp/data/kms_create_schema.default.json
+```
+
+Shapes follow the API docs' *Reference - Field Types*: rich text is
+`{isLexical: true, allText, editorState}` (`SummaryInput` too), choices are
+`{value, display}` (the display label is filled in from the template), tags are
+`{collectionId, data: [{_id, display, tagId}]}`, people (`tags.nooraUsers`) are
+`{_id, display}`. Person tags are checked against the users endpoint the web app's
+picker uses (`/api/users/getAllUsers`, read-only), because `getData`'s `profileTypes`
+returns nothing for API tokens.
+
+### Enabling writes
+
+Remote (production connector): authenticated Streamable HTTP + Google OAuth, plus
 
 ```bash
 KMS_CREATE_ENABLED=1
-KMS_CREATE_CONTENT_TYPES=routineVisits
-KMS_CREATE_SCHEMA_PATH=/run/secrets/kms_create_schema.json
+KMS_CREATE_CONTENT_TYPES=routineVisits,subject   # or * for every registry type
+# KMS_CREATE_SCHEMA_PATH=...                     # omit to use the packaged registry
 ```
 
-`KMS_CREATE_CONTENT_TYPES` is the deployment allowlist, but allowlisting alone does not
-permit a commit. The selected type must also have `commit_ready: true` in the creation
-registry. The packaged registry deliberately has every type at `commit_ready: false`
-because authoritative required-field flags, legal choice values, and conditional rules
-are missing from the DOTS metadata available to this project. Before production
-activation, the registry owner must obtain or explicitly approve that contract, maintain
-it in an external versioned registry, mark the type ready, and configure
-`KMS_CREATE_SCHEMA_PATH` to use it.
+Local, for **staging/dev testing only**: set `KMS_CREATE_LOCAL_ACTOR` to your email and
+the write tools also work over stdio; that email is recorded as the actor in the audit
+log. It is refused under an HTTP transport. Staging hosts:
 
-Always preview the complete candidate first, review the normalized document and any
-errors or warnings, then commit that document only after the user confirms immediate
-publication:
+```bash
+KMS_BASE_URL=https://okf-be-staging-dot-ok-framework.el.r.appspot.com
+KMS_WEB_URL=https://nkms-staging.okftesting.in
+KMS_TENANT=nkms
+KMS_CREATE_ENABLED=1
+KMS_CREATE_CONTENT_TYPES=*
+KMS_CREATE_LOCAL_ACTOR=you@noorahealth.org
+```
+
+`scripts/staging_write_smoke.py` runs the full write path against such a setup (it
+refuses a `prod` host): creates a Subject tag, checks the duplicate guard, uploads a
+PDF by URL, creates a Routine Visit with tags, a person, the PDF and rich text, updates
+it, renames the tag and reads everything back. Its records are titled `[MCP smoke] ...`.
+
+### Flow
 
 ```text
-preview_content_creation(
-  content_type="routineVisits",
-  document={"main": {...}, "tags": {...}}
-)
+get_creation_template("routineVisits")
+preview_content_creation(content_type="routineVisits", document={"main": {...}, "tags": {...}})
+create_and_publish_content(..., confirm_publish=true)          # after the user confirms
 
-create_and_publish_content(
-  content_type="routineVisits",
-  document={"main": {...}, "tags": {...}},
-  confirm_publish=true
-)
+preview_content_update("routineVisits", "<_id>", {"main.author": "Jane"})
+update_published_content("routineVisits", "<_id>", {"main.author": "Jane"}, confirm_update=true)
 ```
 
-Preview never creates content. Commit repeats validation and requires
-`confirm_publish=true`; the confirmation records intent but does not replace OAuth,
-the content-type allowlist, or registry readiness. Only registry-approved fields are
-accepted. Tags must already exist in DOTS. File fields may reference complete,
-previously uploaded `fileData` objects, but this server does not upload media. It also
-does not create tags or expose update, unpublish, or delete operations.
-
-Create requests are not retried automatically. A timeout or connection failure can have
-an unknown outcome, so check DOTS before trying again. A `429` error includes the API's
-`RateLimit-Reset` value when provided.
+Writes are never retried automatically: a timeout can have an unknown outcome, so check
+DOTS before trying again. A `429` error includes `RateLimit-Reset` when provided.
+Updating a document another account created needs MODERATE permission on that type.
 
 Attribution has three distinct parts:
 
@@ -379,8 +409,8 @@ Attribution has three distinct parts:
   `[dots-kms-mcp.audit]` go to stderr and are visible through `docker compose logs`;
   tokens and full document bodies are not logged.
 
-There is no MCP correction tool. Correct an incorrectly published document in the DOTS
-web app or contact DOTS support for cleanup and recovery.
+Use `update_published_content` to correct a published document. There is no unpublish
+or delete tool; do that in the DOTS web app.
 
 ## Tools, prompts & resources
 
@@ -403,8 +433,12 @@ slash commands), and **Resources** (host-loaded context).
 | `list_content_types` / `list_profile_types` / `list_tag_types` | Discovery from `kms_schema.json`. |
 | `resolve_tag` | Turn a tag name ("Karnataka") into its ObjectId (cache first; speculative live fallback). |
 | `query_getdata` | Raw escape hatch: run any `configs` object (population/joins, facet, aggregation, …). |
-| `preview_content_creation` | Validate an allowlisted creation candidate without creating it; registered only when creation is enabled. |
-| `create_and_publish_content` | Revalidate, create, and immediately publish one candidate after explicit confirmation; registered only when creation is enabled. |
+| `get_creation_template` | Creatable types and each type's field contract. Write tools are registered only when writes are enabled. |
+| `preview_content_creation` | Validate a creation candidate (content or tag) without creating it. |
+| `create_and_publish_content` | Revalidate, create, and immediately publish one candidate after explicit confirmation. |
+| `preview_content_update` | Validate a partial update to a published document without changing it. |
+| `update_published_content` | Apply a partial update (quickUpdateContent) after explicit confirmation. |
+| `upload_media_from_urls` | Upload public files by URL; returns `fileData` for image/PDF fields. |
 
 ### Prompts (slash commands — `/mcp__dots-kms__<name>` in Claude Code)
 

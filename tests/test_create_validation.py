@@ -161,7 +161,7 @@ def _rich_text(all_text="Hello world"):
     return {
         "isLexical": True,
         "allText": all_text,
-        "value": {
+        "editorState": {
             "root": {
                 "type": "root",
                 "children": [
@@ -398,7 +398,6 @@ async def test_unconfigured_choice_values_fail_closed(
     ("field", "value"),
     [
         ("radio", {"value": "unknown", "display": "Unknown"}),
-        ("radio", {"value": "yes", "display": "Wrong"}),
         ("checkbox", [{"value": "unknown", "display": "Unknown"}]),
     ],
 )
@@ -652,7 +651,7 @@ async def test_tag_lookups_are_grouped_once_per_collection(complete_registry):
     assert client.calls[1]["findQuery"] == {"_id": {"$in": subject_ids}}
 
 
-@pytest.mark.parametrize("missing_key", ["isLexical", "allText", "value"])
+@pytest.mark.parametrize("missing_key", ["isLexical", "allText", "editorState"])
 async def test_rich_text_requires_all_contract_keys(
     complete_registry, mock_client, missing_key
 ):
@@ -680,7 +679,7 @@ async def test_rich_text_requires_well_formed_lexical_root(
     complete_registry, mock_client, value
 ):
     rich = _rich_text()
-    rich["value"] = value
+    rich["editorState"] = value
     result = await validate_create_document(
         "routineVisits", _document(rich=rich), complete_registry, mock_client
     )
@@ -781,7 +780,7 @@ async def test_validation_preserves_complete_document_byte_for_byte(
 ):
     document = _document(
         text="Text",
-        summary="Summary",
+        summary=_rich_text(),
         url="https://example.com/path",
         number=12.5,
         date="2026-10-05T12:00:00Z",

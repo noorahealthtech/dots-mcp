@@ -62,6 +62,16 @@ Deploy = Docker Compose (`docker-compose.yml` at root) behind your own nginx; se
   (web-app deep link `{KMS_WEB_URL}/published-page/{contentType}?id={_id}`).
 - `scripts/build_schema.py` — regenerates `kms_schema.json` from the live tenant (content types +
   counts + harvested tag `values`). Re-run to refresh.
+- **Write path** (create / update / upload, off unless `KMS_CREATE_ENABLED`):
+  `template_registry.py` turns `GET /api/tpl/getAllTpls` (the web app's form templates)
+  into the registry; `scripts/build_create_schema.py` regenerates
+  `data/kms_create_schema.default.json` from it. `create_schema.py` loads it (`kind`
+  content|tag, per-field `show_when`). `create_validation.py` validates creates and
+  `$set` updates (rich text = `editorState`; choices canonicalised to the template's
+  display; hidden fields rejected; tags verified to exist; person tags via
+  `client.get_users`). Server tools: `get_creation_template`, `preview_content_creation`,
+  `create_and_publish_content`, `preview_content_update`, `update_published_content`,
+  `upload_media_from_urls`. `scripts/staging_write_smoke.py` = live end-to-end check.
 - `settings.py` — `Settings.from_env()`; auto-mock when creds absent. Also carries the
   transport knobs (`transport`/`host`/`port`/`stateless_http`/`json_response`, env
   `KMS_TRANSPORT`/`KMS_HOST`/`KMS_PORT`/…) and `is_http`.
@@ -138,5 +148,7 @@ tests passing; when adding a tool, add it to `EXPECTED_TOOLS` in `tests/test_ser
 ## Git / commits
 
 - **Do NOT add co-author credits** (no `Co-Authored-By` trailer) to commits in this repo.
+- Writes: remote needs OAuth; `KMS_CREATE_LOCAL_ACTOR` enables stdio writes for
+  staging/dev only (refused under HTTP). Never retry a write automatically.
 - `.env`, `kms_schema.json`, and `tmp/` are gitignored — never commit secrets or local scratch
   (e.g. `tmp/mcp-explainer.html`).

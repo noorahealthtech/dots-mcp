@@ -147,26 +147,28 @@ def _validate_date_range(
     return []
 
 
-def _choice_item(value: Any) -> tuple[str, str] | None:
-    if not isinstance(value, dict) or set(value) != {"value", "display"}:
+def _choice_value(value: Any) -> str | None:
+    """The option key of a choice object; ``display`` is optional (filled in later)."""
+    if not isinstance(value, dict) or not set(value) <= {"value", "display", "reactKey"}:
         return None
     choice_value = value.get("value")
-    display = value.get("display")
+    display = value.get("display", "")
     if not isinstance(choice_value, str) or not isinstance(display, str):
         return None
-    return choice_value, display
+    return choice_value
 
 
 def _validate_choices(
     path: str, items: list[Any], rule: FieldRule
 ) -> list[ValidationIssue]:
-    parsed = [_choice_item(item) for item in items]
+    parsed = [_choice_value(item) for item in items]
     if any(item is None for item in parsed):
         return [
             _issue(
                 path,
                 "invalid_choice_shape",
-                f"{rule.component} choices require string value and display",
+                f"{rule.component} choices are objects with a string value "
+                "(and optionally its display label)",
             )
         ]
     if not rule.options:
@@ -177,11 +179,30 @@ def _validate_choices(
                 f"Legal options for {rule.component} are not configured",
             )
         ]
-    if any(item not in rule.options for item in parsed):
+    legal = {value for value, _ in rule.options}
+    unknown = [item for item in parsed if item not in legal]
+    if unknown:
         return [
-            _issue(path, "unknown_choice", f"Value is not legal for {rule.component}")
+            _issue(
+                path,
+                "unknown_choice",
+                f"{', '.join(map(str, unknown))} is not a legal value; choose from "
+                + ", ".join(f"{v} ({d.strip()})" for v, d in rule.options),
+            )
         ]
     return []
+
+
+def _canonical_choices(value: Any, rule: FieldRule) -> Any:
+    """Rewrite valid choice objects to the template's exact ``{value, display}``.
+
+    Template labels sometimes carry trailing spaces ("Needs Finding "); the stored
+    option must match the template exactly or the platform shows an unknown option.
+    """
+    labels = dict(rule.options)
+    if isinstance(value, dict):
+        return {"value": value["value"], "display": labels[value["value"]]}
+    return [{"value": item["value"], "display": labels[item["value"]]} for item in value]
 
 
 def _validate_radio(path: str, value: Any, rule: FieldRule) -> list[ValidationIssue]:
@@ -204,6 +225,12 @@ def _validate_checkbox(
             )
         ]
     return _validate_choices(path, value, rule)
+
+
+# Tag collections that are user profiles rather than content types. The platform
+# stores them as {_id, display: <person's name>} with no tagId, and they are looked up
+# through the users endpoint rather than getData.
+PROFILE_TAG_COLLECTIONS = {"nooraUsers"}
 
 
 def _tag_schema_issue(path: str, rule: FieldRule) -> ValidationIssue | None:
@@ -241,18 +268,21 @@ def _validate_tag(path: str, value: Any, rule: FieldRule) -> list[ValidationIssu
         return [
             _issue(path, "invalid_tag_count", "TagsInputSingle requires one tag")
         ]
+    is_profile = rule.collection_id in PROFILE_TAG_COLLECTIONS
+    keys = ("_id", "display") if is_profile else ("_id", "display", "tagId")
     issues: list[ValidationIssue] = []
     for index, item in enumerate(data):
         item_path = f"{path}.data[{index}]"
         if not isinstance(item, dict) or any(
-            not isinstance(item.get(key), str) or not item[key]
-            for key in ("_id", "display", "tagId")
+            not isinstance(item.get(key), str) or not item[key] for key in keys
         ):
             issues.append(
                 _issue(
                     item_path,
                     "invalid_tag",
-                    "Tag requires non-empty _id, display, and tagId strings",
+                    "A person tag requires non-empty _id and display (their name)"
+                    if is_profile
+                    else "Tag requires non-empty _id, display, and tagId strings",
                 )
             )
     return issues
@@ -286,16 +316,16 @@ def _validate_rich_text(
         not isinstance(value, dict)
         or value.get("isLexical") is not True
         or not isinstance(value.get("allText"), str)
-        or not isinstance(value.get("value"), dict)
+        or not isinstance(value.get("editorState"), dict)
     ):
         return [
             _issue(
                 path,
                 "invalid_rich_text",
-                "LexicalTextEditor requires isLexical, allText, and value",
+                f"{rule.component} requires {{isLexical: true, allText, editorState}}",
             )
         ]
-    root = value["value"].get("root")
+    root = value["editorState"].get("root")
     if not isinstance(root, dict) or not isinstance(root.get("children"), list):
         return [_issue(path, "invalid_lexical_root", "Lexical root is malformed")]
     blocks: list[str] = []
@@ -355,7 +385,8 @@ ComponentValidator = Callable[[str, Any, FieldRule], list[ValidationIssue]]
 COMPONENT_VALIDATORS: dict[str, ComponentValidator] = {
     "TitleInput": _validate_text,
     "TextInput": _validate_text,
-    "SummaryInput": _validate_text,
+    "SubtitleInput": _validate_text,
+    "SummaryInput": _validate_rich_text,
     "URLInput": _validate_url,
     "NumberInput": _validate_number,
     "DatePicker": _validate_date,
@@ -389,16 +420,20 @@ async def _verify_tags(
     issues: list[ValidationIssue] = []
     for collection_id, collection_references in references.items():
         ids = list(dict.fromkeys(item["_id"] for _, item in collection_references))
-        response = await client.get_data(
-            {
-                "contentTypes": [collection_id],
-                "findQuery": {"_id": {"$in": ids}},
-                "projection": {"_id": 1, "main.title": 1, "tagId": 1},
-                "limit": len(ids),
-                "countData": False,
-            }
-        )
-        documents = response.get("data") if isinstance(response, dict) else None
+        is_profile = collection_id in PROFILE_TAG_COLLECTIONS
+        if is_profile:
+            documents: Any = await client.get_users(collection_id, ids)
+        else:
+            response = await client.get_data(
+                {
+                    "contentTypes": [collection_id],
+                    "findQuery": {"_id": {"$in": ids}},
+                    "projection": {"_id": 1, "main.title": 1, "tagId": 1},
+                    "limit": len(ids),
+                    "countData": False,
+                }
+            )
+            documents = response.get("data") if isinstance(response, dict) else None
         by_id = {
             document.get("_id"): document
             for document in documents or []
@@ -408,28 +443,164 @@ async def _verify_tags(
             stored = by_id.get(requested["_id"])
             if stored is None:
                 issues.append(
-                    _issue(path, "tag_not_found", "Referenced tag does not exist")
+                    _issue(
+                        path,
+                        "tag_not_found",
+                        f"No {collection_id} tag has _id {requested['_id']}; look it up "
+                        "with resolve_tag or search_knowledge",
+                    )
                 )
                 continue
-            main = stored.get("main")
-            stored_title = main.get("title") if isinstance(main, dict) else None
+            if is_profile:
+                stored_title = stored.get("name")
+                stored_tag_id = requested.get("tagId")  # people have no slug
+            else:
+                main = stored.get("main")
+                stored_title = main.get("title") if isinstance(main, dict) else None
+                stored_tag_id = stored.get("tagId")
             if stored_title != requested["display"]:
                 issues.append(
                     _issue(
                         path,
                         "tag_display_mismatch",
-                        "Tag display does not match the stored title",
+                        f"display must be the stored title {stored_title!r}",
                     )
                 )
-            if stored.get("tagId") != requested["tagId"]:
+            if stored_tag_id != requested.get("tagId"):
                 issues.append(
                     _issue(
                         path,
                         "tag_id_mismatch",
-                        "Tag tagId does not match the stored tagId",
+                        f"tagId must be the stored tagId {stored_tag_id!r}",
                     )
                 )
     return issues
+
+
+def _escape_regex(text: str) -> str:
+    return "".join("\\" + ch if ch in ".^$*+?()[]{}|\\/" else ch for ch in text)
+
+
+async def _existing_tags_with_title(
+    content_type: str, title: str, client: KmsClientProtocol
+) -> list[dict[str, Any]]:
+    """Published tags in ``content_type`` whose title equals ``title`` (any case).
+
+    The platform derives ``tagId`` from the title and rejects a second published tag
+    with the same tagId (E11000), so a near-identical title is a real collision.
+    """
+    response = await client.get_data(
+        {
+            "contentTypes": [content_type],
+            "findQuery": {
+                "main.title": {"$regex": f"^\\s*{_escape_regex(title.strip())}\\s*$",
+                               "$options": "i"},
+                "kp_published_status": "published",
+            },
+            "projection": {"_id": 1, "main.title": 1, "tagId": 1},
+            "limit": 5,
+            "countData": False,
+        }
+    )
+    documents = response.get("data") if isinstance(response, dict) else None
+    return [doc for doc in documents or [] if isinstance(doc, dict)]
+
+
+def _choice_values(value: Any) -> set[str]:
+    if isinstance(value, dict) and isinstance(value.get("value"), str):
+        return {value["value"]}
+    if isinstance(value, list):
+        return {
+            item["value"]
+            for item in value
+            if isinstance(item, dict) and isinstance(item.get("value"), str)
+        }
+    return set()
+
+
+def _is_visible(rule: FieldRule, values: dict[str, Any]) -> bool:
+    if rule.show_when is None:
+        return True
+    return bool(_choice_values(values.get(rule.show_when.path)) & set(rule.show_when.any_of))
+
+
+def _check_field(
+    path: str,
+    value: Any,
+    schema: ContentCreateSchema,
+    invalid_tag_paths: set[str],
+    errors: list[ValidationIssue],
+    tag_references: dict[str, list[tuple[str, dict[str, Any]]]],
+) -> Any:
+    """Validate one supplied field; returns the (possibly canonicalised) value."""
+    if path.split(".", 1)[0] not in {"main", "tags"}:
+        errors.append(_issue(path, "unknown_path", "Only main.* and tags.* fields can be sent"))
+        return value
+    rule = schema.fields.get(path)
+    if rule is None:
+        errors.append(
+            _issue(
+                path,
+                "unknown_path",
+                f"{schema.content_type} has no field {path}; see get_creation_template",
+            )
+        )
+        return value
+    if path in invalid_tag_paths:
+        return value
+    if not rule.writable:
+        errors.append(_issue(path, "not_writable", f"{rule.component} cannot be supplied"))
+        return value
+    validator = COMPONENT_VALIDATORS.get(rule.component)
+    if validator is None:
+        errors.append(
+            _issue(path, "unsupported_component", f"No validator exists for {rule.component}")
+        )
+        return value
+    component_issues = validator(path, value, rule)
+    errors.extend(component_issues)
+    if component_issues:
+        return value
+    if rule.component in {"RadioList", "CheckboxList"}:
+        return _canonical_choices(value, rule)
+    if rule.component in {"TagsInputSingle", "TagsInputMulti"}:
+        if rule.collection_id in PROFILE_TAG_COLLECTIONS:
+            value = {
+                "collectionId": value["collectionId"],
+                "data": [{"_id": i["_id"], "display": i["display"]} for i in value["data"]],
+            }
+        for index, item in enumerate(value["data"]):
+            tag_references.setdefault(rule.collection_id or "", []).append(
+                (f"{path}.data[{index}]", item)
+            )
+    return value
+
+
+def _tag_schema_issues(schema: ContentCreateSchema) -> tuple[list[ValidationIssue], set[str]]:
+    errors: list[ValidationIssue] = []
+    invalid: set[str] = set()
+    for path, rule in schema.fields.items():
+        if rule.component not in {"TagsInputSingle", "TagsInputMulti"}:
+            continue
+        issue = _tag_schema_issue(path, rule)
+        if issue is not None:
+            errors.append(issue)
+            invalid.add(path)
+    return errors, invalid
+
+
+def _set_value(document: dict[str, Any], path: str, value: Any) -> None:
+    section, _, key = path.partition(".")
+    if key and isinstance(document.get(section), dict):
+        document[section][key] = value
+
+
+def _unknown_type(content_type: str) -> ValidationIssue:
+    return _issue(
+        "content_type",
+        "unknown_content_type",
+        f"No creation schema is configured for {content_type}",
+    )
 
 
 async def validate_create_document(
@@ -443,14 +614,7 @@ async def validate_create_document(
     candidate = copy.deepcopy(document)
     schema = registry.content_types.get(content_type)
     if schema is None:
-        errors = (
-            _issue(
-                "content_type",
-                "unknown_content_type",
-                f"No creation schema is configured for {content_type}",
-            ),
-        )
-        return ValidationResult(False, False, candidate, errors, ())
+        return ValidationResult(False, False, candidate, (_unknown_type(content_type),), ())
 
     errors: list[ValidationIssue] = []
     warnings: list[ValidationIssue] = []
@@ -461,51 +625,31 @@ async def validate_create_document(
         else:
             warnings.append(coverage_issue)
 
-    invalid_tag_paths: set[str] = set()
-    for path, rule in schema.fields.items():
-        if rule.component not in {"TagsInputSingle", "TagsInputMulti"}:
-            continue
-        issue = _tag_schema_issue(path, rule)
-        if issue is not None:
-            errors.append(issue)
-            invalid_tag_paths.add(path)
+    schema_errors, invalid_tag_paths = _tag_schema_issues(schema)
+    errors.extend(schema_errors)
 
     values = _field_values(candidate)
     tag_references: dict[str, list[tuple[str, dict[str, Any]]]] = {}
     for path, value in values.items():
-        if path.split(".", 1)[0] not in {"main", "tags"}:
-            errors.append(_issue(path, "unknown_path", "Path is not writable"))
-            continue
-        rule = schema.fields.get(path)
-        if rule is None:
-            errors.append(_issue(path, "unknown_path", "Path is not writable"))
-            continue
-        if path in invalid_tag_paths:
-            continue
-        if not rule.writable:
-            errors.append(_issue(path, "not_writable", f"{rule.component} cannot be supplied"))
-            continue
-        validator = COMPONENT_VALIDATORS.get(rule.component)
-        if validator is None:
+        fixed = _check_field(path, value, schema, invalid_tag_paths, errors, tag_references)
+        if fixed is not value:
+            _set_value(candidate, path, fixed)
+            values[path] = fixed
+
+    for path, rule in schema.fields.items():
+        visible = _is_visible(rule, values)
+        supplied = path in values and not _missing(values[path])
+        if rule.required and visible and not supplied:
+            errors.append(_issue(path, "required", "Required field is missing or empty"))
+        if supplied and not visible and rule.show_when is not None:
             errors.append(
                 _issue(
                     path,
-                    "unsupported_component",
-                    f"No validator exists for {rule.component}",
+                    "field_hidden",
+                    f"Only shown when {rule.show_when.path} is one of "
+                    f"{', '.join(rule.show_when.any_of)}; remove it",
                 )
             )
-            continue
-        component_issues = validator(path, value, rule)
-        errors.extend(component_issues)
-        if rule.component in {"TagsInputSingle", "TagsInputMulti"} and not component_issues:
-            for index, item in enumerate(value["data"]):
-                tag_references.setdefault(rule.collection_id or "", []).append(
-                    (f"{path}.data[{index}]", item)
-                )
-
-    for path, rule in schema.fields.items():
-        if rule.required and (path not in values or _missing(values[path])):
-            errors.append(_issue(path, "required", "Required field is missing or empty"))
 
     for requirement in schema.conditional_requirements:
         if values.get(requirement.path) != requirement.equals:
@@ -522,6 +666,20 @@ async def validate_create_document(
 
     if not errors:
         errors.extend(await _verify_tags(tag_references, client))
+    title = values.get("main.title")
+    if not errors and schema.kind == "tag" and isinstance(title, str):
+        existing = await _existing_tags_with_title(content_type, title, client)
+        if existing:
+            ref = existing[0]
+            errors.append(
+                _issue(
+                    "main.title",
+                    "tag_exists",
+                    f"A published {content_type} tag already exists with this title: "
+                    f"_id={ref.get('_id')}, display={(ref.get('main') or {}).get('title')!r}, "
+                    f"tagId={ref.get('tagId')!r}. Reuse it instead of creating a duplicate.",
+                )
+            )
     valid = not errors
     return ValidationResult(
         valid=valid,
@@ -529,4 +687,82 @@ async def validate_create_document(
         document=candidate,
         errors=tuple(errors),
         warnings=tuple(warnings),
+    )
+
+
+async def validate_update(
+    content_type: str,
+    content_id: str,
+    set_fields: dict[str, Any],
+    registry: CreateSchemaRegistry,
+    client: KmsClientProtocol,
+) -> ValidationResult:
+    """Validate a quickUpdateContent ``$set`` against the registry and the stored doc.
+
+    Each key is a full dot path (``main.title``, ``tags.facility``). A value of None
+    clears an optional field. The document must exist and be published, because the
+    API only updates published documents in place.
+    """
+    candidate = copy.deepcopy(set_fields) if isinstance(set_fields, dict) else set_fields
+    schema = registry.content_types.get(content_type)
+    if schema is None:
+        return ValidationResult(False, False, {"$set": candidate}, (_unknown_type(content_type),), ())
+    if not isinstance(candidate, dict) or not candidate:
+        issue = _issue("$set", "empty_update", "Name at least one field to change")
+        return ValidationResult(False, False, {"$set": candidate}, (issue,), ())
+
+    errors: list[ValidationIssue] = []
+    schema_errors, invalid_tag_paths = _tag_schema_issues(schema)
+    errors.extend(schema_errors)
+    tag_references: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for path, value in list(candidate.items()):
+        rule = schema.fields.get(path)
+        if value is None:
+            if rule is None:
+                errors.append(_issue(path, "unknown_path", f"{content_type} has no field {path}"))
+            elif rule.required:
+                errors.append(_issue(path, "required", "A required field cannot be cleared"))
+            elif not rule.writable:
+                errors.append(_issue(path, "not_writable", f"{rule.component} cannot be supplied"))
+            continue
+        if rule is not None and rule.required and _missing(value):
+            errors.append(_issue(path, "required", "A required field cannot be emptied"))
+            continue
+        fixed = _check_field(path, value, schema, invalid_tag_paths, errors, tag_references)
+        candidate[path] = fixed
+
+    if not errors:
+        response = await client.get_data(
+            {
+                "contentTypes": [content_type],
+                "findQuery": {"_id": content_id},
+                "projection": {"_id": 1, "main.title": 1, "kp_published_status": 1},
+                "limit": 1,
+                "countData": False,
+            }
+        )
+        documents = response.get("data") if isinstance(response, dict) else None
+        stored = documents[0] if documents else None
+        if not isinstance(stored, dict):
+            errors.append(
+                _issue("content_id", "content_not_found", f"No {content_type} has _id {content_id}")
+            )
+        elif stored.get("kp_published_status") != "published":
+            errors.append(
+                _issue(
+                    "content_id",
+                    "not_published",
+                    "Only published documents can be updated "
+                    f"(status is {stored.get('kp_published_status')!r})",
+                )
+            )
+    if not errors:
+        errors.extend(await _verify_tags(tag_references, client))
+    valid = not errors
+    return ValidationResult(
+        valid=valid,
+        commit_ready=valid and schema.commit_ready,
+        document={"$set": candidate},
+        errors=tuple(errors),
+        warnings=(),
     )

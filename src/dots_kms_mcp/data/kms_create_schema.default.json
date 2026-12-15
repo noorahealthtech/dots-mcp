@@ -1,234 +1,1704 @@
 {
-  "version": "2026-10-05",
+  "version": "2026-12-15",
   "content_types": {
-    "learningAndSharingSessions": {
-      "commit_ready": false,
-      "missing_contract": ["choice_options:main.typeOfSession", "required_fields", "conditional_rules"],
-      "conditional_requirements": [],
+    "conditionAreas": {
+      "kind": "tag",
+      "commit_ready": true,
+      "missing_contract": [],
       "fields": {
-        "main.title": {"component": "TitleInput", "required": true, "writable": true},
-        "main.dateOfSession": {"component": "DatePicker", "required": false, "writable": true},
-        "main.typeOfSession": {"component": "RadioList", "required": false, "writable": true, "options": []},
-        "tags.subject": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "subject"},
-        "tags.nooraUsers": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "nooraUsers"},
-        "main.presenters": {"component": "TextInput", "required": false, "writable": true},
-        "main.aboutTheSession": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.linkToDocumentation": {"component": "URLInput", "required": false, "writable": true},
-        "main.uploadPresentationInPdfFormat": {"component": "PDFInput", "required": false, "writable": true}
-      }
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.coverImage": {
+          "component": "ImageInput",
+          "required": false,
+          "writable": true
+        },
+        "main.shortDescription": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        },
+        "tags.country": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "country"
+        },
+        "tags.states": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "states"
+        },
+        "tags.districts": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "districts"
+        }
+      },
+      "conditional_requirements": []
+    },
+    "country": {
+      "kind": "tag",
+      "commit_ready": true,
+      "missing_contract": [],
+      "fields": {
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.about": {
+          "component": "LexicalTextEditor",
+          "required": true,
+          "writable": true
+        },
+        "main.uniqueSlackId": {
+          "component": "TextInput",
+          "required": false,
+          "writable": true
+        },
+        "main.commonSlackId": {
+          "component": "TextInput",
+          "required": false,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
+    },
+    "districts": {
+      "kind": "tag",
+      "commit_ready": true,
+      "missing_contract": [],
+      "fields": {
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.shortDescription": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        },
+        "tags.states": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "states"
+        },
+        "tags.country": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "country"
+        }
+      },
+      "conditional_requirements": []
+    },
+    "entity": {
+      "kind": "tag",
+      "commit_ready": true,
+      "missing_contract": [],
+      "fields": {
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.subtitle": {
+          "component": "SubtitleInput",
+          "required": false,
+          "writable": true
+        },
+        "main.coverImage": {
+          "component": "ImageInput",
+          "required": false,
+          "writable": true
+        },
+        "main.desc": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
+    },
+    "facility": {
+      "kind": "tag",
+      "commit_ready": true,
+      "missing_contract": [],
+      "fields": {
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.facilityShortName": {
+          "component": "TextInput",
+          "required": false,
+          "writable": true
+        },
+        "main.shortDescription": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        },
+        "main.pointOfContactToTheHospitalCHC": {
+          "component": "TextInput",
+          "required": false,
+          "writable": true
+        },
+        "tags.country": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "country"
+        },
+        "tags.states": {
+          "component": "TagsInputSingle",
+          "required": false,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "states"
+        },
+        "tags.districts": {
+          "component": "TagsInputSingle",
+          "required": false,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "districts"
+        },
+        "tags.teams": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "teams"
+        },
+        "tags.conditionAreas": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "conditionAreas"
+        }
+      },
+      "conditional_requirements": []
+    },
+    "facilityTypes": {
+      "kind": "tag",
+      "commit_ready": true,
+      "missing_contract": [],
+      "fields": {
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.coverImage": {
+          "component": "ImageInput",
+          "required": false,
+          "writable": true
+        },
+        "main.desc": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
+    },
+    "learningAndSharingSessions": {
+      "kind": "content",
+      "commit_ready": true,
+      "missing_contract": [],
+      "fields": {
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.dateOfSession": {
+          "component": "DatePicker",
+          "required": true,
+          "writable": true
+        },
+        "main.typeOfSession": {
+          "component": "RadioList",
+          "required": true,
+          "writable": true,
+          "options": [
+            {
+              "value": "nooraU",
+              "display": "Noora U"
+            },
+            {
+              "value": "learningCircles",
+              "display": "Learning Circles"
+            },
+            {
+              "value": "peerAssist",
+              "display": "Peer Assist"
+            },
+            {
+              "value": "lightbulbLectureSeries",
+              "display": "Lightbulb Lecture Series"
+            }
+          ]
+        },
+        "tags.subject": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "subject",
+          "show_when": {
+            "path": "main.typeOfSession",
+            "any_of": [
+              "peerAssist",
+              "learningCircles"
+            ]
+          }
+        },
+        "tags.nooraUsers": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "nooraUsers"
+        },
+        "main.presenters": {
+          "component": "TextInput",
+          "required": false,
+          "writable": true
+        },
+        "main.aboutTheSession": {
+          "component": "LexicalTextEditor",
+          "required": true,
+          "writable": true
+        },
+        "main.linkToDocumentation": {
+          "component": "URLInput",
+          "required": true,
+          "writable": true
+        },
+        "main.uploadPresentationInPdfFormat": {
+          "component": "PDFInput",
+          "required": false,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
+    },
+    "lens": {
+      "kind": "tag",
+      "commit_ready": true,
+      "missing_contract": [],
+      "fields": {
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.coverImage": {
+          "component": "ImageInput",
+          "required": false,
+          "writable": true
+        },
+        "main.desc": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
     },
     "organisationalReports": {
-      "commit_ready": false,
-      "missing_contract": ["choice_options:main.reportType", "required_fields", "conditional_rules"],
-      "conditional_requirements": [],
+      "kind": "content",
+      "commit_ready": true,
+      "missing_contract": [],
       "fields": {
-        "main.title": {"component": "TitleInput", "required": true, "writable": true},
-        "tags.country": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "country"},
-        "main.reportType": {"component": "RadioList", "required": false, "writable": true, "options": []},
-        "main.launchDate": {"component": "DatePicker", "required": false, "writable": true},
-        "main.duration": {"component": "DateRangePicker", "required": false, "writable": true},
-        "main.keyHighlights": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "tags.nooraUsers": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "nooraUsers"},
-        "main.documentLinks": {"component": "LinkEmbedWithInput", "required": false, "writable": true},
-        "main.documentInPDFFormat": {"component": "PDFInput", "required": false, "writable": true}
-      }
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "tags.country": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "country"
+        },
+        "main.reportType": {
+          "component": "RadioList",
+          "required": true,
+          "writable": true,
+          "options": [
+            {
+              "value": "impactReport",
+              "display": "Impact Report"
+            },
+            {
+              "value": "annualReport",
+              "display": "Annual Report"
+            }
+          ]
+        },
+        "main.launchDate": {
+          "component": "DatePicker",
+          "required": true,
+          "writable": true
+        },
+        "main.duration": {
+          "component": "DateRangePicker",
+          "required": true,
+          "writable": true
+        },
+        "main.keyHighlights": {
+          "component": "LexicalTextEditor",
+          "required": true,
+          "writable": true
+        },
+        "tags.nooraUsers": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "nooraUsers"
+        },
+        "main.documentLinks": {
+          "component": "LinkEmbedWithInput",
+          "required": true,
+          "writable": true
+        },
+        "main.documentInPDFFormat": {
+          "component": "PDFInput",
+          "required": true,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
     },
-    "programmaticAssetsTemplates": {
-      "commit_ready": false,
-      "missing_contract": ["choice_options:main.typeOfResource", "required_fields", "conditional_rules"],
-      "conditional_requirements": [],
+    "program": {
+      "kind": "tag",
+      "commit_ready": true,
+      "missing_contract": [],
       "fields": {
-        "main.title": {"component": "TitleInput", "required": true, "writable": true},
-        "main.typeOfResource": {"component": "RadioList", "required": false, "writable": true, "options": []},
-        "tags.country": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "country"},
-        "tags.states": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "states"},
-        "tags.conditionAreas": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "conditionAreas"},
-        "tags.stakeholder": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "stakeholder"},
-        "tags.subject": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "subject"},
-        "main.dateOfCompletion": {"component": "DatePicker", "required": false, "writable": true},
-        "main.subjectOfTheToolkitManualStrategyGuidelinesCurricula": {"component": "TextInput", "required": false, "writable": true},
-        "main.overview": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.linkToDocument": {"component": "LinkEmbedWithInput", "required": false, "writable": true},
-        "main.uploadDocumentInPdfFormat": {"component": "PDFInput", "required": false, "writable": true},
-        "main.images": {"component": "ImageInput", "required": false, "writable": true},
-        "main.linkToVisualDocumentation": {"component": "LinkEmbedWithInput", "required": false, "writable": true}
-      }
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.coverImage": {
+          "component": "ImageInput",
+          "required": false,
+          "writable": true
+        },
+        "main.shortDescription": {
+          "component": "LexicalTextEditor",
+          "required": true,
+          "writable": true
+        },
+        "tags.country": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "country"
+        },
+        "tags.states": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "states"
+        },
+        "tags.districts": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "districts"
+        },
+        "main.documents": {
+          "component": "URLInput",
+          "required": true,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
     },
     "programPerformanceReports": {
-      "commit_ready": false,
-      "missing_contract": ["choice_options:main.reportType", "required_fields", "conditional_rules"],
-      "conditional_requirements": [],
+      "kind": "content",
+      "commit_ready": true,
+      "missing_contract": [],
       "fields": {
-        "main.title": {"component": "TitleInput", "required": true, "writable": true},
-        "tags.country": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "country"},
-        "tags.states": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "states"},
-        "tags.districts": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "districts"},
-        "main.programName": {"component": "TextInput", "required": false, "writable": true},
-        "main.reportType": {"component": "RadioList", "required": false, "writable": true, "options": []},
-        "main.duration": {"component": "DateRangePicker", "required": false, "writable": true},
-        "main.dateOfSubmissionPresentation": {"component": "DatePicker", "required": false, "writable": true},
-        "tags.nooraUsers": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "nooraUsers"},
-        "main.keyHighlights": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.inputsFromExternalStakeholders": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.waysForward": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.documentLink": {"component": "LinkEmbedWithInput", "required": false, "writable": true},
-        "main.documentInPDFFormat": {"component": "PDFInput", "required": false, "writable": true},
-        "main.uploadImagesRelatedToThisActivity": {"component": "ImageInput", "required": false, "writable": true}
-      }
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "tags.country": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "country"
+        },
+        "tags.states": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "states"
+        },
+        "tags.districts": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "districts"
+        },
+        "main.programName": {
+          "component": "TextInput",
+          "required": true,
+          "writable": true
+        },
+        "main.reportType": {
+          "component": "RadioList",
+          "required": true,
+          "writable": true,
+          "options": [
+            {
+              "value": "quarterlyStatusReport",
+              "display": "Quarterly Status Report"
+            },
+            {
+              "value": "monthlyStatusReport",
+              "display": "Monthly Status Report"
+            },
+            {
+              "value": "annualStatusReport",
+              "display": "Annual Status Report"
+            }
+          ]
+        },
+        "main.duration": {
+          "component": "DateRangePicker",
+          "required": true,
+          "writable": true
+        },
+        "main.dateOfSubmissionPresentation": {
+          "component": "DatePicker",
+          "required": true,
+          "writable": true
+        },
+        "tags.nooraUsers": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "nooraUsers"
+        },
+        "main.keyHighlights": {
+          "component": "LexicalTextEditor",
+          "required": true,
+          "writable": true
+        },
+        "main.inputsFromExternalStakeholders": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        },
+        "main.waysForward": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        },
+        "main.documentLink": {
+          "component": "LinkEmbedWithInput",
+          "required": true,
+          "writable": true
+        },
+        "main.documentInPDFFormat": {
+          "component": "PDFInput",
+          "required": true,
+          "writable": true
+        },
+        "main.uploadImagesRelatedToThisActivity": {
+          "component": "ImageInput",
+          "required": true,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
+    },
+    "programmaticAssetsTemplates": {
+      "kind": "content",
+      "commit_ready": true,
+      "missing_contract": [],
+      "fields": {
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.typeOfResource": {
+          "component": "RadioList",
+          "required": true,
+          "writable": true,
+          "options": [
+            {
+              "value": "toolkit",
+              "display": "Toolkit"
+            },
+            {
+              "value": "manual",
+              "display": "Manual"
+            },
+            {
+              "value": "strategy",
+              "display": "Strategy"
+            },
+            {
+              "value": "guidelines",
+              "display": "Guidelines"
+            },
+            {
+              "value": "curriculum",
+              "display": "Curriculum"
+            },
+            {
+              "value": "conceptNotes",
+              "display": "Concept Notes"
+            }
+          ]
+        },
+        "tags.country": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "country"
+        },
+        "tags.states": {
+          "component": "TagsInputSingle",
+          "required": false,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "states"
+        },
+        "tags.conditionAreas": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "conditionAreas"
+        },
+        "tags.stakeholder": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "stakeholder"
+        },
+        "tags.subject": {
+          "component": "TagsInputSingle",
+          "required": false,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "subject"
+        },
+        "main.dateOfCompletion": {
+          "component": "DatePicker",
+          "required": true,
+          "writable": true
+        },
+        "main.subjectOfTheToolkitManualStrategyGuidelinesCurricula": {
+          "component": "TextInput",
+          "required": true,
+          "writable": true
+        },
+        "main.overview": {
+          "component": "LexicalTextEditor",
+          "required": true,
+          "writable": true
+        },
+        "main.linkToDocument": {
+          "component": "LinkEmbedWithInput",
+          "required": true,
+          "writable": true
+        },
+        "main.uploadDocumentInPdfFormat": {
+          "component": "PDFInput",
+          "required": false,
+          "writable": true
+        },
+        "main.images": {
+          "component": "ImageInput",
+          "required": false,
+          "writable": true
+        },
+        "main.linkToVisualDocumentation": {
+          "component": "LinkEmbedWithInput",
+          "required": false,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
     },
     "reports": {
-      "commit_ready": false,
-      "missing_contract": ["choice_options:main.typeOfReport", "choice_options:main.typeOfFeedbackTestingReport", "required_fields", "conditional_rules"],
-      "conditional_requirements": [],
+      "kind": "content",
+      "commit_ready": true,
+      "missing_contract": [],
       "fields": {
-        "main.title": {"component": "TitleInput", "required": true, "writable": true},
-        "main.typeOfReport": {"component": "RadioList", "required": false, "writable": true, "options": []},
-        "main.typeOfFeedbackTestingReport": {"component": "RadioList", "required": false, "writable": true, "options": []},
-        "tags.country": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "country"},
-        "tags.states": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "states"},
-        "tags.districts": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "districts"},
-        "tags.facility": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "facility"},
-        "tags.facilityTypes": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "facilityTypes"},
-        "tags.conditionAreas": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "conditionAreas"},
-        "main.dateOfCompletionActivity": {"component": "DatePicker", "required": false, "writable": true},
-        "main.titleOfTheReport": {"component": "TextInput", "required": false, "writable": true},
-        "tags.stakeholder": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "stakeholder"},
-        "tags.subject": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "subject"},
-        "tags.nooraUsers": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "nooraUsers"},
-        "tags.teams": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "teams"},
-        "main.giveASummary": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.numberOfParticipants": {"component": "NumberInput", "required": false, "writable": true},
-        "main.sessionActivityObjective": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.keyTakeawaysFindings": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.areaOfFocus": {"component": "TextInput", "required": false, "writable": true},
-        "main.testingObjective": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.keyTakeaways": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.attachALinkToTheDocument": {"component": "URLInput", "required": false, "writable": true},
-        "main.uploadDocumentInPDFFormat": {"component": "PDFInput", "required": false, "writable": true},
-        "main.uploadImagesRelatedToTheActivity": {"component": "ImageInput", "required": false, "writable": true},
-        "main.linkToVisualDocumentation": {"component": "URLInput", "required": false, "writable": true}
-      }
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.typeOfReport": {
+          "component": "RadioList",
+          "required": true,
+          "writable": true,
+          "options": [
+            {
+              "value": "needsFinding",
+              "display": "Needs Finding "
+            },
+            {
+              "value": "rapidAssessment",
+              "display": "Rapid Assessment "
+            },
+            {
+              "value": "coCreation",
+              "display": "Co-Creation / Workshop "
+            },
+            {
+              "value": "feedbackTesting",
+              "display": "Feedback Testing "
+            },
+            {
+              "value": "synthesis",
+              "display": "Synthesis"
+            }
+          ]
+        },
+        "main.typeOfFeedbackTestingReport": {
+          "component": "RadioList",
+          "required": true,
+          "writable": true,
+          "options": [
+            {
+              "value": "conceptTesting",
+              "display": "Concept Testing"
+            },
+            {
+              "value": "contentTesting",
+              "display": "Content Testing"
+            },
+            {
+              "value": "visualTesting",
+              "display": "Visual Testing"
+            },
+            {
+              "value": "toolTesting",
+              "display": "Tool Testing"
+            },
+            {
+              "value": "prototypeTesting",
+              "display": "Prototype Testing"
+            },
+            {
+              "value": "testingReport",
+              "display": "Testing Report"
+            }
+          ],
+          "show_when": {
+            "path": "main.typeOfReport",
+            "any_of": [
+              "feedbackTesting"
+            ]
+          }
+        },
+        "tags.country": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "country"
+        },
+        "tags.states": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "states"
+        },
+        "tags.districts": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "districts"
+        },
+        "tags.facility": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "facility",
+          "show_when": {
+            "path": "main.typeOfReport",
+            "any_of": [
+              "needsFinding",
+              "rapidAssessment",
+              "feedbackTesting",
+              "synthesis"
+            ]
+          }
+        },
+        "tags.facilityTypes": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "facilityTypes",
+          "show_when": {
+            "path": "main.typeOfReport",
+            "any_of": [
+              "needsFinding",
+              "rapidAssessment",
+              "coCreation",
+              "synthesis"
+            ]
+          }
+        },
+        "tags.conditionAreas": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "conditionAreas"
+        },
+        "main.dateOfCompletionActivity": {
+          "component": "DatePicker",
+          "required": true,
+          "writable": true
+        },
+        "main.titleOfTheReport": {
+          "component": "TextInput",
+          "required": true,
+          "writable": true
+        },
+        "tags.stakeholder": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "stakeholder"
+        },
+        "tags.subject": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "subject"
+        },
+        "tags.nooraUsers": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "nooraUsers"
+        },
+        "tags.teams": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "teams",
+          "show_when": {
+            "path": "main.typeOfReport",
+            "any_of": [
+              "needsFinding",
+              "rapidAssessment",
+              "synthesis"
+            ]
+          }
+        },
+        "main.giveASummary": {
+          "component": "LexicalTextEditor",
+          "required": true,
+          "writable": true,
+          "show_when": {
+            "path": "main.typeOfReport",
+            "any_of": [
+              "needsFinding",
+              "rapidAssessment",
+              "synthesis"
+            ]
+          }
+        },
+        "main.numberOfParticipants": {
+          "component": "NumberInput",
+          "required": true,
+          "writable": true,
+          "show_when": {
+            "path": "main.typeOfReport",
+            "any_of": [
+              "coCreation"
+            ]
+          }
+        },
+        "main.sessionActivityObjective": {
+          "component": "LexicalTextEditor",
+          "required": true,
+          "writable": true,
+          "show_when": {
+            "path": "main.typeOfReport",
+            "any_of": [
+              "coCreation"
+            ]
+          }
+        },
+        "main.keyTakeawaysFindings": {
+          "component": "LexicalTextEditor",
+          "required": true,
+          "writable": true,
+          "show_when": {
+            "path": "main.typeOfReport",
+            "any_of": [
+              "coCreation"
+            ]
+          }
+        },
+        "main.areaOfFocus": {
+          "component": "TextInput",
+          "required": true,
+          "writable": true,
+          "show_when": {
+            "path": "main.typeOfReport",
+            "any_of": [
+              "feedbackTesting"
+            ]
+          }
+        },
+        "main.testingObjective": {
+          "component": "LexicalTextEditor",
+          "required": true,
+          "writable": true,
+          "show_when": {
+            "path": "main.typeOfReport",
+            "any_of": [
+              "feedbackTesting"
+            ]
+          }
+        },
+        "main.keyTakeaways": {
+          "component": "LexicalTextEditor",
+          "required": true,
+          "writable": true,
+          "show_when": {
+            "path": "main.typeOfReport",
+            "any_of": [
+              "feedbackTesting"
+            ]
+          }
+        },
+        "main.attachALinkToTheDocument": {
+          "component": "URLInput",
+          "required": true,
+          "writable": true
+        },
+        "main.uploadDocumentInPDFFormat": {
+          "component": "PDFInput",
+          "required": true,
+          "writable": true
+        },
+        "main.uploadImagesRelatedToTheActivity": {
+          "component": "ImageInput",
+          "required": true,
+          "writable": true
+        },
+        "main.linkToVisualDocumentation": {
+          "component": "URLInput",
+          "required": false,
+          "writable": true,
+          "show_when": {
+            "path": "main.typeOfReport",
+            "any_of": [
+              "needsFinding",
+              "rapidAssessment",
+              "feedbackTesting",
+              "synthesis"
+            ]
+          }
+        }
+      },
+      "conditional_requirements": []
     },
     "researchAndEvaluationReports": {
-      "commit_ready": false,
-      "missing_contract": ["required_fields", "conditional_rules"],
-      "conditional_requirements": [],
+      "kind": "content",
+      "commit_ready": true,
+      "missing_contract": [],
       "fields": {
-        "main.title": {"component": "TitleInput", "required": true, "writable": true},
-        "main.enterTheTitleOfTheFinalDocumentManuscript": {"component": "StaticRichText", "required": false, "writable": false},
-        "tags.country": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "country"},
-        "tags.states": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "states"},
-        "tags.districts": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "districts"},
-        "tags.conditionAreas": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "conditionAreas"},
-        "tags.nooraUsers": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "nooraUsers"},
-        "tags.stakeholder": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "stakeholder"},
-        "tags.subject": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "subject"},
-        "main.dateOfCompletion": {"component": "DatePicker", "required": false, "writable": true},
-        "main.externalPartnersIfInvolved": {"component": "SummaryInput", "required": false, "writable": true},
-        "main.abstract": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.linkToDocumentOnGoogleDrive": {"component": "URLInput", "required": false, "writable": true},
-        "main.linkToPublication": {"component": "URLInput", "required": false, "writable": true},
-        "main.uploadDocumentInPdfFormat": {"component": "PDFInput", "required": false, "writable": true},
-        "main.images": {"component": "ImageInput", "required": false, "writable": true},
-        "main.linkToVisualDocumentation": {"component": "URLInput", "required": false, "writable": true}
-      }
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.enterTheTitleOfTheFinalDocumentManuscript": {
+          "component": "StaticRichText",
+          "required": false,
+          "writable": false
+        },
+        "tags.country": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "country"
+        },
+        "tags.states": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "states"
+        },
+        "tags.districts": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "districts"
+        },
+        "tags.conditionAreas": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "conditionAreas"
+        },
+        "tags.nooraUsers": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "nooraUsers"
+        },
+        "tags.stakeholder": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "stakeholder"
+        },
+        "tags.subject": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "subject"
+        },
+        "main.dateOfCompletion": {
+          "component": "DatePicker",
+          "required": true,
+          "writable": true
+        },
+        "main.externalPartnersIfInvolved": {
+          "component": "SummaryInput",
+          "required": false,
+          "writable": true
+        },
+        "main.abstract": {
+          "component": "LexicalTextEditor",
+          "required": true,
+          "writable": true
+        },
+        "main.linkToDocumentOnGoogleDrive": {
+          "component": "URLInput",
+          "required": true,
+          "writable": true
+        },
+        "main.linkToPublication": {
+          "component": "URLInput",
+          "required": false,
+          "writable": true
+        },
+        "main.uploadDocumentInPdfFormat": {
+          "component": "PDFInput",
+          "required": false,
+          "writable": true
+        },
+        "main.images": {
+          "component": "ImageInput",
+          "required": true,
+          "writable": true
+        },
+        "main.linkToVisualDocumentation": {
+          "component": "URLInput",
+          "required": false,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
     },
     "routineVisits": {
-      "commit_ready": false,
-      "missing_contract": ["choice_options:main.visitType", "required_fields", "conditional_rules"],
-      "conditional_requirements": [],
+      "kind": "content",
+      "commit_ready": true,
+      "missing_contract": [],
       "fields": {
-        "main.title": {"component": "TitleInput", "required": true, "writable": true},
-        "main.date": {"component": "DatePicker", "required": true, "writable": true},
-        "main.visitType": {"component": "CheckboxList", "required": true, "writable": true, "options": []},
-        "main.author": {"component": "TextInput", "required": true, "writable": true},
-        "tags.country": {"component": "TagsInputSingle", "required": true, "writable": true, "cardinality": "single", "collection_id": "country"},
-        "tags.states": {"component": "TagsInputSingle", "required": true, "writable": true, "cardinality": "single", "collection_id": "states"},
-        "tags.districts": {"component": "TagsInputSingle", "required": true, "writable": true, "cardinality": "single", "collection_id": "districts"},
-        "tags.facility": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "facility"},
-        "tags.facilityTypes": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "facilityTypes"},
-        "tags.subject": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "subject"},
-        "tags.teams": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "teams"},
-        "tags.stakeholder": {"component": "TagsInputMulti", "required": true, "writable": true, "cardinality": "multi", "collection_id": "stakeholder"},
-        "tags.nooraUsers": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "nooraUsers"},
-        "main.preLaunchPreparation": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.attendees": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.observationsUpdatesFromTheVisit": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.inputsFromStakeholdersGovernmentOfficials": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.actionables": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.nextSteps": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.uploadPdf": {"component": "PDFInput", "required": false, "writable": true},
-        "main.uploadImagesRelatedToThisVisit": {"component": "ImageInput", "required": false, "writable": true},
-        "main.linkToVideoDocumentation": {"component": "URLInput", "required": false, "writable": true}
-      }
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.date": {
+          "component": "DatePicker",
+          "required": true,
+          "writable": true
+        },
+        "main.visitType": {
+          "component": "CheckboxList",
+          "required": true,
+          "writable": true,
+          "options": [
+            {
+              "value": "facilityVisit",
+              "display": "Facility visit"
+            },
+            {
+              "value": "externalStakeholderMeet",
+              "display": "External stakeholder meet"
+            },
+            {
+              "value": "stakeholderFacilityVisit",
+              "display": "Stakeholder facility visit"
+            },
+            {
+              "value": "newLaunch",
+              "display": "New launch"
+            },
+            {
+              "value": "onlineVirtualReview",
+              "display": "Online/Virtual Review"
+            },
+            {
+              "value": "advocacyInitiative",
+              "display": "Advocacy Initiative"
+            },
+            {
+              "value": "communityVisit",
+              "display": "Community Visit"
+            }
+          ]
+        },
+        "main.author": {
+          "component": "TextInput",
+          "required": true,
+          "writable": true
+        },
+        "tags.country": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "country"
+        },
+        "tags.states": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "states"
+        },
+        "tags.districts": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "districts"
+        },
+        "tags.facility": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "facility"
+        },
+        "tags.facilityTypes": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "facilityTypes"
+        },
+        "tags.subject": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "subject"
+        },
+        "tags.teams": {
+          "component": "TagsInputSingle",
+          "required": false,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "teams"
+        },
+        "tags.stakeholder": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "stakeholder"
+        },
+        "tags.nooraUsers": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "nooraUsers"
+        },
+        "main.preLaunchPreparation": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true,
+          "show_when": {
+            "path": "main.visitType",
+            "any_of": [
+              "newLaunch"
+            ]
+          }
+        },
+        "main.attendees": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true,
+          "show_when": {
+            "path": "main.visitType",
+            "any_of": [
+              "newLaunch"
+            ]
+          }
+        },
+        "main.observationsUpdatesFromTheVisit": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        },
+        "main.inputsFromStakeholdersGovernmentOfficials": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        },
+        "main.actionables": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        },
+        "main.nextSteps": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        },
+        "main.uploadPdf": {
+          "component": "PDFInput",
+          "required": false,
+          "writable": true
+        },
+        "main.uploadImagesRelatedToThisVisit": {
+          "component": "ImageInput",
+          "required": false,
+          "writable": true
+        },
+        "main.linkToVideoDocumentation": {
+          "component": "URLInput",
+          "required": false,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
+    },
+    "stakeholder": {
+      "kind": "tag",
+      "commit_ready": true,
+      "missing_contract": [],
+      "fields": {
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.coverImage": {
+          "component": "ImageInput",
+          "required": false,
+          "writable": true
+        },
+        "main.desc": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
+    },
+    "states": {
+      "kind": "tag",
+      "commit_ready": true,
+      "missing_contract": [],
+      "fields": {
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.shortDescription": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        },
+        "tags.country": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "country"
+        },
+        "main.uniqueSlackId": {
+          "component": "TextInput",
+          "required": false,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
+    },
+    "subject": {
+      "kind": "tag",
+      "commit_ready": true,
+      "missing_contract": [],
+      "fields": {
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.coverImage": {
+          "component": "ImageInput",
+          "required": false,
+          "writable": true
+        },
+        "main.desc": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
     },
     "successStory": {
-      "commit_ready": false,
-      "missing_contract": ["required_fields", "conditional_rules", "unsupported_component:main.testimonials"],
-      "conditional_requirements": [],
+      "kind": "content",
+      "commit_ready": true,
+      "missing_contract": [],
       "fields": {
-        "main.title": {"component": "TitleInput", "required": true, "writable": true},
-        "main.dateOfRecording": {"component": "DatePicker", "required": false, "writable": true},
-        "tags.country": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "country"},
-        "tags.states": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "states"},
-        "tags.districts": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "districts"},
-        "tags.facility": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "facility"},
-        "tags.facilityTypes": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "facilityTypes"},
-        "tags.subject": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "subject"},
-        "tags.stakeholder": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "stakeholder"},
-        "tags.teams": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "teams"},
-        "tags.nooraUsers": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "nooraUsers"},
-        "main.learningStory": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.testimonials": {"component": "Repeater", "required": false, "writable": false},
-        "main.uploadImagesRelatedToThisActivity": {"component": "ImageInput", "required": false, "writable": true},
-        "main.linkToVideoDocumentation": {"component": "URLInput", "required": false, "writable": true}
-      }
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.dateOfRecording": {
+          "component": "DatePicker",
+          "required": true,
+          "writable": true
+        },
+        "tags.country": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "country"
+        },
+        "tags.states": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "states"
+        },
+        "tags.districts": {
+          "component": "TagsInputSingle",
+          "required": false,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "districts"
+        },
+        "tags.facility": {
+          "component": "TagsInputSingle",
+          "required": false,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "facility"
+        },
+        "tags.facilityTypes": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "facilityTypes"
+        },
+        "tags.subject": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "subject"
+        },
+        "tags.stakeholder": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "stakeholder"
+        },
+        "tags.teams": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "teams"
+        },
+        "tags.nooraUsers": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "nooraUsers"
+        },
+        "main.learningStory": {
+          "component": "LexicalTextEditor",
+          "required": true,
+          "writable": true
+        },
+        "main.successStory_testimonialsNew": {
+          "component": "LexicalTextEditor",
+          "required": true,
+          "writable": true
+        },
+        "main.uploadImagesRelatedToThisActivity": {
+          "component": "ImageInput",
+          "required": true,
+          "writable": true
+        },
+        "main.linkToVideoDocumentation": {
+          "component": "URLInput",
+          "required": false,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
+    },
+    "teams": {
+      "kind": "tag",
+      "commit_ready": true,
+      "missing_contract": [],
+      "fields": {
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.coverImage": {
+          "component": "ImageInput",
+          "required": false,
+          "writable": true
+        },
+        "main.shortDescription": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        },
+        "tags.country": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "country"
+        },
+        "tags.states": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "states"
+        },
+        "tags.districts": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "districts"
+        },
+        "tags.nooraUsers": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "nooraUsers"
+        }
+      },
+      "conditional_requirements": []
     },
     "toolsAndCollaterals": {
-      "commit_ready": false,
-      "missing_contract": ["required_fields", "conditional_rules"],
-      "conditional_requirements": [],
+      "kind": "content",
+      "commit_ready": true,
+      "missing_contract": [],
       "fields": {
-        "main.title": {"component": "TitleInput", "required": true, "writable": true},
-        "tags.subject": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "subject"},
-        "tags.country": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "country"},
-        "tags.states": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "states"},
-        "tags.districts": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "districts"},
-        "tags.facility": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "facility"},
-        "tags.facilityTypes": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "facilityTypes"},
-        "tags.conditionAreas": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "conditionAreas"},
-        "main.toolsAndCollaterals_dateOfLatestVersion": {"component": "DatePicker", "required": false, "writable": true},
-        "main.toolsAndCollaterals_projectName": {"component": "TextInput", "required": false, "writable": true},
-        "main.toolsAndCollaterals_intendedUsecase": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.toolsAndCollaterals_relatedToThis": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.toolsAndCollaterals_printingSpecifications": {"component": "LexicalTextEditor", "required": false, "writable": true},
-        "main.toolsAndCollaterals_approxCostPerPrintedCopy": {"component": "NumberInput", "required": false, "writable": true},
-        "main.toolsAndCollaterals_linkToGoogleDriveFile": {"component": "LinkEmbedWithInput", "required": false, "writable": true},
-        "main.toolsAndCollaterals_uploadDocumentInPdfFormat": {"component": "PDFInput", "required": false, "writable": true},
-        "main.toolsAndCollaterals_images": {"component": "ImageInput", "required": false, "writable": true}
-      }
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "tags.subject": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "subject"
+        },
+        "tags.country": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "country"
+        },
+        "tags.states": {
+          "component": "TagsInputSingle",
+          "required": false,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "states"
+        },
+        "tags.districts": {
+          "component": "TagsInputSingle",
+          "required": false,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "districts"
+        },
+        "tags.facility": {
+          "component": "TagsInputSingle",
+          "required": false,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "facility"
+        },
+        "tags.facilityTypes": {
+          "component": "TagsInputSingle",
+          "required": false,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "facilityTypes"
+        },
+        "tags.conditionAreas": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "conditionAreas"
+        },
+        "main.toolsAndCollaterals_dateOfLatestVersion": {
+          "component": "DatePicker",
+          "required": true,
+          "writable": true
+        },
+        "main.toolsAndCollaterals_projectName": {
+          "component": "TextInput",
+          "required": false,
+          "writable": true
+        },
+        "main.toolsAndCollaterals_intendedUsecase": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        },
+        "main.toolsAndCollaterals_relatedToThis": {
+          "component": "LexicalTextEditor",
+          "required": true,
+          "writable": true
+        },
+        "main.toolsAndCollaterals_printingSpecifications": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        },
+        "main.toolsAndCollaterals_approxCostPerPrintedCopy": {
+          "component": "NumberInput",
+          "required": false,
+          "writable": true
+        },
+        "main.toolsAndCollaterals_linkToGoogleDriveFile": {
+          "component": "LinkEmbedWithInput",
+          "required": false,
+          "writable": true
+        },
+        "main.toolsAndCollaterals_uploadDocumentInPdfFormat": {
+          "component": "PDFInput",
+          "required": false,
+          "writable": true
+        },
+        "main.toolsAndCollaterals_images": {
+          "component": "ImageInput",
+          "required": false,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
     },
     "trainingReports": {
-      "commit_ready": false,
-      "missing_contract": ["choice_options:main.typeOfReport", "required_fields", "conditional_rules"],
-      "conditional_requirements": [],
+      "kind": "content",
+      "commit_ready": true,
+      "missing_contract": [],
       "fields": {
-        "main.title": {"component": "TitleInput", "required": true, "writable": true},
-        "main.typeOfReport": {"component": "RadioList", "required": false, "writable": true, "options": []},
-        "tags.country": {"component": "TagsInputSingle", "required": false, "writable": true, "cardinality": "single", "collection_id": "country"},
-        "tags.states": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "states"},
-        "tags.districts": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "districts"},
-        "tags.facilityTypes": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "facilityTypes"},
-        "tags.conditionAreas": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "conditionAreas"},
-        "main.datesOfTheTraining": {"component": "DateRangePicker", "required": false, "writable": true},
-        "tags.stakeholder": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "stakeholder"},
-        "tags.subject": {"component": "TagsInputMulti", "required": false, "writable": true, "cardinality": "multi", "collection_id": "subject"},
-        "main.numberOfParticipants": {"component": "NumberInput", "required": false, "writable": true},
-        "main.sessionActivityObjective": {"component": "SummaryInput", "required": false, "writable": true},
-        "main.linkToDocument": {"component": "URLInput", "required": false, "writable": true},
-        "main.uploadDocumentInPDFFormat": {"component": "PDFInput", "required": false, "writable": true},
-        "main.uploadImages": {"component": "ImageInput", "required": false, "writable": true}
-      }
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.typeOfReport": {
+          "component": "RadioList",
+          "required": true,
+          "writable": true,
+          "options": [
+            {
+              "value": "trainingReport",
+              "display": "Training Report"
+            },
+            {
+              "value": "trainingOfTrainersReport",
+              "display": "Training of Trainers Report"
+            }
+          ]
+        },
+        "tags.country": {
+          "component": "TagsInputSingle",
+          "required": true,
+          "writable": true,
+          "cardinality": "single",
+          "collection_id": "country"
+        },
+        "tags.states": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "states"
+        },
+        "tags.districts": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "districts"
+        },
+        "tags.facilityTypes": {
+          "component": "TagsInputMulti",
+          "required": false,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "facilityTypes"
+        },
+        "tags.conditionAreas": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "conditionAreas"
+        },
+        "main.datesOfTheTraining": {
+          "component": "DateRangePicker",
+          "required": true,
+          "writable": true
+        },
+        "tags.stakeholder": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "stakeholder"
+        },
+        "tags.subject": {
+          "component": "TagsInputMulti",
+          "required": true,
+          "writable": true,
+          "cardinality": "multi",
+          "collection_id": "subject"
+        },
+        "main.numberOfParticipants": {
+          "component": "NumberInput",
+          "required": true,
+          "writable": true
+        },
+        "main.sessionActivityObjective": {
+          "component": "SummaryInput",
+          "required": true,
+          "writable": true
+        },
+        "main.linkToDocument": {
+          "component": "URLInput",
+          "required": true,
+          "writable": true
+        },
+        "main.uploadDocumentInPDFFormat": {
+          "component": "PDFInput",
+          "required": true,
+          "writable": true
+        },
+        "main.uploadImages": {
+          "component": "ImageInput",
+          "required": true,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
+    },
+    "type": {
+      "kind": "tag",
+      "commit_ready": true,
+      "missing_contract": [],
+      "fields": {
+        "main.title": {
+          "component": "TitleInput",
+          "required": true,
+          "writable": true
+        },
+        "main.coverImage": {
+          "component": "ImageInput",
+          "required": false,
+          "writable": true
+        },
+        "main.desc": {
+          "component": "LexicalTextEditor",
+          "required": false,
+          "writable": true
+        }
+      },
+      "conditional_requirements": []
     }
   }
 }

@@ -20,7 +20,12 @@ from .audit import CreateActor, emit_create_audit
 from .auth import build_auth
 from .configs import build_configs, date_query, merge_find_query, tag_query
 from .create_schema import load_create_schema
-from .create_validation import ValidationIssue, ValidationResult, validate_create_document
+from .create_validation import (
+    ValidationIssue,
+    ValidationResult,
+    validate_create_document,
+    validate_update,
+)
 from .errors import KmsError
 from .getdata_client import build_client
 from .schema import (
@@ -753,7 +758,13 @@ async def query_getdata(configs: dict[str, Any]) -> dict[str, Any]:
 # Content creation (conditionally registered for authenticated HTTP only)
 # --------------------------------------------------------------------------- #
 def _require_create_actor() -> CreateActor:
-    """Resolve the initiating Google identity from the current MCP auth context."""
+    """Resolve the initiating Google identity from the current MCP auth context.
+
+    Under stdio with ``KMS_CREATE_LOCAL_ACTOR`` set (local staging/dev testing), the
+    configured email is the actor; there is no OAuth session to read it from.
+    """
+    if _auth is None and _settings.create_local_actor and _settings.transport == "stdio":
+        return CreateActor(subject="local", email=_settings.create_local_actor)
     if _auth is None:
         raise ValueError("Content creation is unavailable because OAuth is not configured")
     access_token = get_access_token()
@@ -769,7 +780,7 @@ def _require_create_actor() -> CreateActor:
 
 
 def _require_create_content_type(content_type: str) -> None:
-    if content_type not in _settings.create_content_types:
+    if not _settings.create_allows(content_type):
         raise ValueError(f"{content_type} is not enabled for content creation")
 
 
@@ -778,6 +789,11 @@ def _issue_dict(issue: ValidationIssue) -> dict[str, str]:
 
 
 _MODEL_RETRYABLE_CREATE_CODES = {
+    "field_hidden",
+    "invalid_media",
+    "invalid_tag",
+    "tag_display_mismatch",
+    "tag_id_mismatch",
     "invalid_choice_shape",
     "invalid_date",
     "invalid_date_range",
@@ -907,10 +923,27 @@ async def preview_content_creation(
 ) -> dict[str, Any]:
     """Validate a candidate before using the immediate-publication create tool.
 
-    Call this before create_and_publish_content. Preview never creates content, but the
-    corresponding create operation publishes immediately. Only registry-approved paths
-    are accepted: system metadata such as meta.kp_contributed_by cannot be overridden,
-    tags must already exist, and this server does not upload media. The returned actor is
+    Call get_creation_template(content_type) first to see the fields, their shapes,
+    which are required, the legal choice values and which fields only apply for some
+    choices. Then call this before create_and_publish_content. Preview never creates
+    content, but the corresponding create operation publishes immediately.
+
+    document is {"main": {...}, "tags": {...}} keyed by the template's field paths:
+    main.title is always required. Shapes: text/URL = string; number = number; date =
+    ISO 8601 string ("2026-08-11T18:00:00.000Z"); date range = [start, end]; single
+    choice = {"value": "<option value>"}; multiple choice = [{"value": ...}, ...] (the
+    display label is filled in for you); rich text = {"isLexical": true, "allText",
+    "editorState": {"root": {...}}} (allText must equal the editor text); tag field =
+    {"collectionId": "<tagType>", "data": [{"_id", "display", "tagId"}]} for EXISTING
+    tags (look them up with resolve_tag); link embed = {"url": "https://..."}; image/PDF
+    = a list of fileData objects returned by upload_media_from_urls, unchanged.
+
+    The same tool creates TAGS: pass a tag type (subject, stakeholder, facility,
+    districts, ...) as content_type; preview reports tag_exists when a published tag
+    with that title is already there, so reuse it rather than duplicating it.
+
+    Only registry-approved paths are accepted: system metadata such as
+    meta.kp_contributed_by cannot be overridden. The returned actor is
     the initiating Google user; DOTS contributor attribution still belongs to the shared
     service account. Follow the returned resolution exactly: retry once only when
     model_retry_allowed is true; ask the user for needs_user_input; for
@@ -956,7 +989,8 @@ async def create_and_publish_content(
     Run preview_content_creation first, then pass confirm_publish=True only after the
     user confirms immediate publication. The candidate is revalidated on every call.
     System metadata, including meta.kp_contributed_by, cannot be overridden; only
-    existing tags may be referenced; media upload is not supported. The initiating
+    existing tags may be referenced; attach files by passing fileData objects from
+    upload_media_from_urls. Works for content records and tag types alike. The initiating
     actor is resolved only from MCP Google OAuth, while DOTS attributes the content to
     the shared service account. A failed or timed-out create must not be retried
     automatically because the original request may have succeeded.
@@ -1032,6 +1066,240 @@ async def create_and_publish_content(
     }
 
 
+def _require_registry():
+    if _create_registry is None:
+        raise ValueError("Content creation registry is unavailable")
+    return _create_registry
+
+
+def _field_contract(rule: Any) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "component": rule.component,
+        "required": rule.required,
+        "writable": rule.writable,
+    }
+    if rule.options:
+        entry["options"] = [
+            {"value": value, "display": display.strip()} for value, display in rule.options
+        ]
+    if rule.collection_id:
+        entry["tag_type"] = rule.collection_id
+        entry["cardinality"] = rule.cardinality
+        entry["item_shape"] = (
+            {"_id": "<user _id>", "display": "<person's name>"}
+            if rule.collection_id == "nooraUsers"
+            else {"_id": "<tag _id>", "display": "<tag title>", "tagId": "<tag slug>"}
+        )
+    if rule.show_when is not None:
+        entry["only_when"] = {
+            "field": rule.show_when.path,
+            "is_one_of": list(rule.show_when.any_of),
+        }
+    return entry
+
+
+async def get_creation_template(content_type: str | None = None) -> dict[str, Any]:
+    """Describe what can be created and exactly which fields a type takes.
+
+    With no content_type: lists every type you may create here, as kind "content"
+    (reports, routineVisits, successStory, ...) or kind "tag" (subject, facility,
+    districts, ...). With a content_type: returns every field path with its component,
+    whether it is required, legal choice options, the tag type a tag field points at,
+    and "only_when" for fields that apply (and are only then required) when another
+    choice field holds one of the listed values. Leave out fields whose only_when is
+    not met. Use this before preview_content_creation; never guess field paths.
+    """
+    registry = _require_registry()
+    if content_type is None:
+        return {
+            "schema_version": registry.version,
+            "content_types": [
+                {
+                    "content_type": ct,
+                    "kind": schema.kind,
+                    "fields": len(schema.fields),
+                    "ready": schema.commit_ready,
+                }
+                for ct, schema in sorted(registry.content_types.items())
+                if _settings.create_allows(ct)
+            ],
+        }
+    _require_create_content_type(content_type)
+    schema = registry.content_types.get(content_type)
+    if schema is None:
+        raise ValueError(f"No creation schema is configured for {content_type}")
+    return {
+        "content_type": content_type,
+        "kind": schema.kind,
+        "schema_version": registry.version,
+        "ready": schema.commit_ready,
+        "missing_contract": list(schema.missing_contract),
+        "fields": {path: _field_contract(rule) for path, rule in schema.fields.items()},
+        "server_sets": [
+            "kp_published_status",
+            "kp_date_published",
+            "kp_date_created",
+            "meta.kp_contributed_by",
+            "meta.kp_content_type",
+        ],
+    }
+
+
+def _update_resolution(validation: ValidationResult) -> dict[str, Any]:
+    if validation.valid:
+        return {
+            "status": "ready",
+            "action": "Preview is valid. Ask for explicit confirmation before updating.",
+        }
+    if all(issue.code in _MODEL_RETRYABLE_CREATE_CODES for issue in validation.errors):
+        return {
+            "status": "model_retryable",
+            "action": "Correct the listed payload formats and retry preview once.",
+        }
+    return {
+        "status": "needs_user_input",
+        "action": "Ask the user for missing or ambiguous information; do not invent values.",
+    }
+
+
+async def preview_content_update(
+    content_type: str, content_id: str, set_fields: dict[str, Any]
+) -> dict[str, Any]:
+    """Validate a partial update to a PUBLISHED document without changing anything.
+
+    set_fields maps full dot paths to new values, e.g. {"main.title": "New title",
+    "tags.facility": {"collectionId": "facility", "data": [...]}}. Values use the same
+    shapes as preview_content_creation. A tag field or rich-text field is replaced as a
+    whole (send the complete list / complete text). null clears an optional field;
+    required fields cannot be cleared. The document must exist and be published.
+    Call update_published_content with confirm_update=True only after the user agrees.
+    """
+    _require_create_content_type(content_type)
+    actor = _require_create_actor()
+    registry = _require_registry()
+    try:
+        validation = await validate_update(
+            content_type, content_id, set_fields, registry, _client
+        )
+    except KmsError as exc:
+        _raise_readable(exc)
+    return {
+        "valid": validation.valid,
+        "body": validation.document,
+        "errors": [_issue_dict(issue) for issue in validation.errors],
+        "actor": {"email": actor.email},
+        "resolution": _update_resolution(validation),
+    }
+
+
+async def update_published_content(
+    content_type: str,
+    content_id: str,
+    set_fields: dict[str, Any],
+    confirm_update: bool = False,
+) -> dict[str, Any]:
+    """Apply a partial update to a published document in place (quickUpdateContent).
+
+    Run preview_content_update first and pass confirm_update=True only after the user
+    confirms. Only the named fields change and the document stays published. The
+    service account can update documents it created; editing someone else's needs
+    MODERATE permission on the type (the API answers "not authorized" otherwise).
+    A failed or timed-out update must not be retried automatically.
+    """
+    _require_create_content_type(content_type)
+    if not confirm_update:
+        raise ValueError("Updating requires confirm_update=True after a successful preview")
+    actor = _require_create_actor()
+    registry = _require_registry()
+    body: dict[str, Any] = {"$set": set_fields}
+    title = ""
+    try:
+        validation = await validate_update(
+            content_type, content_id, set_fields, registry, _client
+        )
+        body = validation.document
+        new_title = body["$set"].get("main.title") if isinstance(body.get("$set"), dict) else None
+        title = new_title if isinstance(new_title, str) else ""
+        if not validation.valid:
+            error = _validation_error(validation.errors)
+            emit_create_audit(
+                actor=actor, content_type=content_type, title=title, document=body,
+                outcome="failure", content_id=content_id, error=error,
+                status_code=None, event="content_update",
+            )
+            raise ValueError(error)
+        result = await _client.quick_update(content_type, content_id, body)
+    except KmsError as exc:
+        emit_create_audit(
+            actor=actor, content_type=content_type, title=title, document=body,
+            outcome="failure", content_id=content_id,
+            error=getattr(exc, "detail", None) or str(exc),
+            status_code=getattr(exc, "status_code", None), event="content_update",
+        )
+        _raise_readable(exc)
+    content = result["content"]
+    _annotate(content, content_type)
+    emit_create_audit(
+        actor=actor, content_type=content_type, title=title, document=body,
+        outcome="success", content_id=content_id, error=None, status_code=200,
+        event="content_update",
+    )
+    return {**result, "actor": {"email": actor.email}}
+
+
+MEDIA_TYPES = {
+    "image": "images",
+    "pdf": "pdfs",
+    "audio": "audio",
+    "video": "videos",
+    "files": "files",
+    "resources": "resources",
+}
+MAX_MEDIA_URLS = 10
+
+
+async def upload_media_from_urls(
+    urls: list[str], media_type: str, folder_name: str | None = None
+) -> dict[str, Any]:
+    """Upload files by URL so they can be attached to a document.
+
+    The platform downloads each URL itself, so every URL must be publicly reachable
+    without login (a Google Drive link must be a direct-download link). media_type
+    decides the accepted formats and should match the field you will fill: "image"
+    (jpeg/png/jpg/webp) for ImageInput, "pdf" for PDFInput; also "audio", "video",
+    "files" (pdf/csv) or "resources". Returns file_data: put that list, unchanged, as the
+    field's value (e.g. main.uploadPdf) in preview_content_creation. Never hand-write or
+    trim these objects. Uploaded files are publicly served, so never upload anything
+    private.
+    """
+    _require_create_actor()
+    if media_type not in MEDIA_TYPES:
+        raise ValueError(f"media_type must be one of {', '.join(MEDIA_TYPES)}")
+    if not isinstance(urls, list) or not urls:
+        raise ValueError("Pass at least one URL")
+    if len(urls) > MAX_MEDIA_URLS:
+        raise ValueError(f"Upload at most {MAX_MEDIA_URLS} URLs per call")
+    bad = [u for u in urls if not (isinstance(u, str) and u.startswith(("http://", "https://")))]
+    if bad:
+        raise ValueError(f"Not an http(s) URL: {bad[0]!r}")
+    configs = {"folderName": folder_name or MEDIA_TYPES[media_type], "mediaType": media_type}
+    try:
+        results = await _client.upload_media(configs, urls)
+    except KmsError as exc:
+        _raise_readable(exc)
+    file_data = [r["fileData"] for r in results if r.get("status") == "success" and isinstance(r.get("fileData"), dict)]
+    failures = [
+        {"url": url, "message": r.get("message"), "file_name": r.get("fileName")}
+        for url, r in zip(urls, results)
+        if r.get("status") != "success"
+    ]
+    return {
+        "file_data": file_data,
+        "failures": failures,
+        "usage": "Use file_data unchanged as the value of an ImageInput/PDFInput field.",
+    }
+
+
 if _settings.create_enabled:
     _settings.validate_create_runtime(oauth_configured=_auth is not None)
     mcp.tool(
@@ -1050,6 +1318,20 @@ if _settings.create_enabled:
             openWorldHint=True,
         )
     )(create_and_publish_content)
+    _read_only = ToolAnnotations(
+        readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
+    )
+    _write = ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
+    )
+    mcp.tool(annotations=_read_only)(get_creation_template)
+    mcp.tool(annotations=_read_only)(preview_content_update)
+    mcp.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=True
+        )
+    )(update_published_content)
+    mcp.tool(annotations=_write)(upload_media_from_urls)
 
 
 # --------------------------------------------------------------------------- #

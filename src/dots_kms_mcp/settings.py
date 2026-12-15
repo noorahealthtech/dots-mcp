@@ -11,6 +11,8 @@ Loads a local ``.env`` (via python-dotenv) if present, then reads:
 - ``KMS_CREATE_ENABLED``       - opt in to content creation (default off)
 - ``KMS_CREATE_CONTENT_TYPES`` - comma-separated creation allowlist
 - ``KMS_CREATE_SCHEMA_PATH``   - path to the creation schema
+- ``KMS_CREATE_LOCAL_ACTOR``   - staging/dev: allow writes over stdio as this email
+- ``KMS_WRITE_TIMEOUT``        - timeout for create/update/upload (default 90)
 
 IMPORTANT: under the stdio transport, stdout is the protocol channel. Any
 diagnostics MUST go to stderr — never print() to stdout.
@@ -29,7 +31,15 @@ DEFAULT_BASE_URL = "https://okf-be-prod-dot-ok-framework.el.r.appspot.com"
 DEFAULT_WEB_URL = "https://knowledge.noorahealth.org"
 GETDATA_PATH = "/api/discovery/getData"
 CREATE_AND_PUBLISH_PATH = "/api/content/createAndPublishContent"
+QUICK_UPDATE_PATH = "/api/content/quickUpdateContent"
+UPLOAD_MEDIA_PATH = "/api/media/uploadMediaToGCS"
+# Not in the public API docs; the web app's own user picker uses it. Read-only, used
+# only to confirm a referenced person (nooraUsers tag) exists, since getData's
+# profileTypes returns nothing for API tokens.
+USERS_LOOKUP_PATH = "/api/users/getAllUsers"
 DEFAULT_TIMEOUT = 30.0
+# Writes index the document and may fetch remote files, so they get longer.
+DEFAULT_WRITE_TIMEOUT = 90.0
 
 # Transport defaults. stdio keeps Claude Desktop working unchanged; streamable-http
 # is the remote-connector mode. Host/port apply only under an HTTP transport.
@@ -78,6 +88,10 @@ class Settings:
     create_enabled: bool = False
     create_content_types: tuple[str, ...] = ()
     create_schema_path: str | None = None
+    # Local (stdio) writes, for staging/dev testing only: the email recorded as the
+    # actor in the audit log. Unset = writes need the remote OAuth connector.
+    create_local_actor: str | None = None
+    write_timeout: float = DEFAULT_WRITE_TIMEOUT
 
     @property
     def getdata_url(self) -> str:
@@ -85,6 +99,23 @@ class Settings:
 
     def create_url(self, content_type: str) -> str:
         return self.base_url.rstrip("/") + CREATE_AND_PUBLISH_PATH + "/" + content_type
+
+    def quick_update_url(self, content_type: str, content_id: str) -> str:
+        return (
+            self.base_url.rstrip("/") + QUICK_UPDATE_PATH + "/" + content_type + "/" + content_id
+        )
+
+    @property
+    def users_lookup_url(self) -> str:
+        return self.base_url.rstrip("/") + USERS_LOOKUP_PATH
+
+    @property
+    def upload_media_url(self) -> str:
+        return self.base_url.rstrip("/") + UPLOAD_MEDIA_PATH
+
+    def create_allows(self, content_type: str) -> bool:
+        """True when the allowlist names this type, or is ``*`` (every registry type)."""
+        return "*" in self.create_content_types or content_type in self.create_content_types
 
     @property
     def is_http(self) -> bool:
@@ -94,10 +125,22 @@ class Settings:
     def validate_create_runtime(self, oauth_configured: bool) -> None:
         if not self.create_enabled:
             return
-        if self.transport != "streamable-http":
-            raise ValueError("Content creation requires KMS_TRANSPORT=streamable-http")
-        if not oauth_configured:
-            raise ValueError("Content creation requires configured OAuth")
+        if self.create_local_actor:
+            if self.transport != "stdio":
+                raise ValueError(
+                    "KMS_CREATE_LOCAL_ACTOR is only for local stdio testing; "
+                    "remote writes must use OAuth"
+                )
+            if "@" not in self.create_local_actor:
+                raise ValueError("KMS_CREATE_LOCAL_ACTOR must be an email address")
+        else:
+            if self.transport != "streamable-http":
+                raise ValueError(
+                    "Content creation requires KMS_TRANSPORT=streamable-http "
+                    "(or KMS_CREATE_LOCAL_ACTOR for local stdio testing)"
+                )
+            if not oauth_configured:
+                raise ValueError("Content creation requires configured OAuth")
         if not self.create_content_types:
             raise ValueError("Content creation requires a content type allowlist")
 
@@ -123,6 +166,16 @@ class Settings:
         create_schema_path = (
             (os.environ.get("KMS_CREATE_SCHEMA_PATH") or "").strip() or None
         )
+        create_local_actor = (
+            (os.environ.get("KMS_CREATE_LOCAL_ACTOR") or "").strip() or None
+        )
+        write_timeout_raw = (os.environ.get("KMS_WRITE_TIMEOUT") or "").strip()
+        try:
+            write_timeout = (
+                float(write_timeout_raw) if write_timeout_raw else DEFAULT_WRITE_TIMEOUT
+            )
+        except ValueError:
+            write_timeout = DEFAULT_WRITE_TIMEOUT
 
         timeout_raw = (os.environ.get("KMS_TIMEOUT") or "").strip()
         try:
@@ -181,6 +234,8 @@ class Settings:
             create_enabled=create_enabled,
             create_content_types=create_content_types,
             create_schema_path=create_schema_path,
+            create_local_actor=create_local_actor,
+            write_timeout=write_timeout,
         )
         settings._warn_if_inconsistent()
         return settings
