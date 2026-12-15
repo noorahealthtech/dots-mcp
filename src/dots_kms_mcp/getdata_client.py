@@ -46,6 +46,10 @@ class KmsClientProtocol(Protocol):
         self, configs: dict[str, Any], urls: list[str]
     ) -> list[dict[str, Any]]: ...
 
+    async def upload_media_files(
+        self, configs: dict[str, Any], files: list[tuple[str, bytes, str]]
+    ) -> list[dict[str, Any]]: ...
+
     async def get_users(
         self, profile_type: str, ids: list[str]
     ) -> list[dict[str, Any]]: ...
@@ -111,6 +115,11 @@ class PublishedOnlyClient:
     ) -> list[dict[str, Any]]:
         return await self._inner.upload_media(configs, urls)
 
+    async def upload_media_files(
+        self, configs: dict[str, Any], files: list[tuple[str, bytes, str]]
+    ) -> list[dict[str, Any]]:
+        return await self._inner.upload_media_files(configs, files)
+
     async def get_users(
         self, profile_type: str, ids: list[str]
     ) -> list[dict[str, Any]]:
@@ -157,8 +166,9 @@ class KmsClient:
         url: str,
         operation: str,
         *,
-        json_body: Any,
+        json_body: Any = None,
         params: dict[str, str] | None = None,
+        files: list[tuple[str, tuple[str, bytes, str]]] | None = None,
     ) -> httpx.Response:
         """POST a write. Never retried: the first request may have succeeded.
 
@@ -169,8 +179,13 @@ class KmsClient:
         user_token = current_write_token()
         if user_token:
             headers = {**headers, "x-auth-token": user_token}
+        if files is not None:
+            # httpx sets the multipart content-type (with its boundary) itself.
+            headers = {k: v for k, v in headers.items() if k != "content-type"}
         try:
             async with httpx.AsyncClient(timeout=self._settings.write_timeout) as client:
+                if files is not None:
+                    return await client.post(url, headers=headers, files=files, params=params)
                 return await client.post(
                     url, headers=headers, json=json_body, params=params
                 )
@@ -233,6 +248,28 @@ class KmsClient:
             json_body={"urls": urls},
             params={"configs": json.dumps(configs, separators=(",", ":"))},
         )
+        return self._parse_upload_response(response, operation)
+
+    async def upload_media_files(
+        self, configs: dict[str, Any], files: list[tuple[str, bytes, str]]
+    ) -> list[dict[str, Any]]:
+        """uploadMediaToGCS in its file mode: multipart form-data, one part per file.
+
+        ``files`` is ``(filename, content, content_type)`` per file. Same per-file
+        response as the URL mode, in the order sent.
+        """
+        operation = "uploadMediaToGCS"
+        response = await self._post_write(
+            self._settings.upload_media_url,
+            operation,
+            params={"configs": json.dumps(configs, separators=(",", ":"))},
+            files=[(str(i), (name, content, ctype)) for i, (name, content, ctype) in enumerate(files)],
+        )
+        return self._parse_upload_response(response, operation)
+
+    def _parse_upload_response(
+        self, response: httpx.Response, operation: str
+    ) -> list[dict[str, Any]]:
         if response.status_code == 200:
             try:
                 payload = response.json()

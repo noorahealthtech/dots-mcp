@@ -208,6 +208,18 @@ class MockKmsClient:
             )
         return results
 
+    async def upload_media_files(
+        self, configs: dict[str, Any], files: list[tuple[str, bytes, str]]
+    ) -> list[dict[str, Any]]:
+        """Same as the URL mode, keyed on each file's name (size from the content)."""
+        results = await self.upload_media(
+            configs, [f"https://upload.local/{name}" for name, _, _ in files]
+        )
+        for result, (_, content, _) in zip(results, files):
+            if result.get("status") == "success":
+                result["fileData"]["size"] = len(content)
+        return results
+
     async def get_users(
         self, profile_type: str, ids: list[str]
     ) -> list[dict[str, Any]]:

@@ -79,6 +79,11 @@ Deploy = Docker Compose (`docker-compose.yml` at root) behind your own nginx; se
   Fernet-encrypted (`KMS_USER_TOKEN_KEY`/`KMS_USER_TOKEN_STORE`); the password is never
   kept. Writes run inside `using_write_token(...)` so `KmsClient._post_write` sends the
   person's token; reads stay on the shared token. No connected account = writes refused.
+- **Upload links** (remote only): `upload_links.py` + `/upload/{link_id}` and the
+  `create_upload_link`/`get_uploaded_files` tools. Chat attachments never reach a tool as
+  bytes, so the person picks files on a one-time page (30 min, single use, owner-only
+  results) and the server forwards them multipart via `KmsClient.upload_media_files` as
+  that person. nginx in front must allow the body size (`client_max_body_size`).
 - `settings.py` — `Settings.from_env()`; auto-mock when creds absent. Also carries the
   transport knobs (`transport`/`host`/`port`/`stateless_http`/`json_response`, env
   `KMS_TRANSPORT`/`KMS_HOST`/`KMS_PORT`/…) and `is_http`.

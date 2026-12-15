@@ -18,7 +18,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from .audit import CreateActor, emit_create_audit
-from .auth import build_auth
+from .auth import _public_url, build_auth
 from .configs import build_configs, date_query, merge_find_query, tag_query
 from .create_schema import load_create_schema
 from .dots_accounts import (
@@ -26,6 +26,17 @@ from .dots_accounts import (
     build_dots_accounts,
     render_link_page,
     using_write_token,
+)
+from .upload_links import (
+    MAX_FILE_BYTES,
+    MAX_FILES,
+    MAX_REQUEST_BYTES,
+    PAGE_HEADERS,
+    UploadLinkStore,
+    render_upload_done,
+    render_upload_form,
+    render_upload_message,
+    safe_filename,
 )
 from .create_validation import (
     ValidationIssue,
@@ -1404,7 +1415,8 @@ async def upload_media_from_urls(
     "files" (pdf/csv) or "resources". Returns file_data: put that list, unchanged, as the
     field's value (e.g. main.uploadPdf) in preview_content_creation. Never hand-write or
     trim these objects. Uploaded files are publicly served, so never upload anything
-    private.
+    private. For photos or files on the user's own device (including ones attached to
+    this chat, which you cannot forward), use create_upload_link instead.
     """
     actor = _require_create_actor()
     user_token = _user_write_token(actor)
@@ -1434,6 +1446,163 @@ async def upload_media_from_urls(
         "failures": failures,
         "usage": "Use file_data unchanged as the value of an ImageInput/PDFInput field.",
     }
+
+
+_upload_links = UploadLinkStore()
+UPLOAD_PATH = "/upload/{link_id}"
+
+
+async def create_upload_link(
+    media_type: str, purpose: str | None = None, folder_name: str | None = None
+) -> dict[str, Any]:
+    """Give the user a one-time link to upload photos or files from their own device.
+
+    Use this whenever the files are on the user's phone or computer, or the user
+    attached them to this chat: you cannot pass chat attachments to a tool, so do not
+    try to rebuild or re-encode them. (For files already at a public URL, use
+    upload_media_from_urls.) media_type decides what the page accepts and should match
+    the field you will fill: "image" (jpeg/png/webp) for ImageInput, "pdf" for PDFInput;
+    also "audio", "video", "files" (pdf/csv) or "resources". purpose is a short line
+    shown on the page, e.g. "Photos for the 24 March Bengaluru routine visit".
+
+    Show upload_url to the user as a clickable link and ask them to upload, then say
+    "done". Then call get_uploaded_files(upload_id) and put its file_data, unchanged,
+    into the file field. Files go up with the user's own DOTS account, are publicly
+    served, and the link works once and expires in 30 minutes. Up to 10 files, 25 MB
+    each.
+    """
+    actor = _require_create_actor()
+    _user_write_token(actor)  # refuse now, not after they pick files
+    if not _settings.is_http:
+        raise ValueError(
+            "Upload links need the remote connector; here, use upload_media_from_urls"
+        )
+    if media_type not in MEDIA_TYPES:
+        raise ValueError(f"media_type must be one of {', '.join(MEDIA_TYPES)}")
+    link = _upload_links.create(
+        subject=actor.subject, email=actor.email, media_type=media_type,
+        folder=folder_name or MEDIA_TYPES[media_type],
+        purpose=(purpose or "").strip()[:200],
+    )
+    return {
+        "upload_id": link.id,
+        "upload_url": _public_url(_settings) + UPLOAD_PATH.format(link_id=link.id),
+        "media_type": media_type,
+        "expires_in_minutes": 30,
+        "max_files": MAX_FILES,
+        "instructions": (
+            "Show upload_url to the user as a clickable link. When they say they have "
+            "uploaded, call get_uploaded_files with upload_id."
+        ),
+    }
+
+
+async def get_uploaded_files(upload_id: str) -> dict[str, Any]:
+    """Collect what the user uploaded through a create_upload_link link.
+
+    status "uploaded": file_data is the list to put, unchanged, into an
+    ImageInput/PDFInput field (failures lists files DOTS rejected, e.g. wrong format).
+    "waiting": nothing uploaded yet; ask the user to finish, then call again.
+    "expired": the link timed out unused; offer a new one.
+    """
+    actor = _require_create_actor()
+    link = _upload_links.get(upload_id)
+    if link is None or link.subject != actor.subject:
+        raise ValueError("Unknown upload link; create a new one with create_upload_link")
+    if link.used:
+        return {
+            "status": "uploaded",
+            "file_data": link.file_data,
+            "failures": link.failures,
+            "usage": "Use file_data unchanged as the value of an ImageInput/PDFInput field.",
+        }
+    return {"status": "expired" if link.expired else "waiting", "file_data": [],
+            "failures": link.failures}
+
+
+async def _receive_upload(link, request: Any) -> str | None:
+    """Store the files from an upload page post. Returns an error to show, or None."""
+    from starlette.datastructures import UploadFile
+    from starlette.formparsers import MultiPartException
+
+    length = request.headers.get("content-length")
+    if not length or not length.isdigit() or int(length) > MAX_REQUEST_BYTES:
+        return f"Too much at once: up to {MAX_FILES} files of {MAX_FILE_BYTES // 2**20} MB each."
+    try:
+        form = await request.form(max_files=MAX_FILES, max_fields=5)
+    except MultiPartException as exc:
+        return f"Could not read the upload ({exc}). Try fewer files."
+    try:
+        uploads = [f for f in form.getlist("files") if isinstance(f, UploadFile) and f.filename]
+        if not uploads:
+            return "Choose at least one file."
+        files: list[tuple[str, bytes, str]] = []
+        for index, upload in enumerate(uploads):
+            content = await upload.read(MAX_FILE_BYTES + 1)
+            name = safe_filename(upload.filename, index)
+            if len(content) > MAX_FILE_BYTES:
+                return f"{name} is larger than {MAX_FILE_BYTES // 2**20} MB."
+            if not content:
+                # DOTS answers an empty file with an HTTP 500, so catch it here.
+                return f"{name} is empty."
+            files.append((name, content, upload.content_type or "application/octet-stream"))
+    finally:
+        await form.close()
+
+    actor = CreateActor(subject=link.subject, email=link.email)
+    try:
+        token = _user_write_token(actor)
+        configs = {"folderName": link.folder, "mediaType": link.media_type}
+        with _writing_as(actor, token):
+            results = await _client.upload_media_files(configs, files)
+    except ValueError as exc:
+        return str(exc)
+    except KmsError as exc:
+        return getattr(exc, "detail", None) or str(exc)
+    link.file_data = [r["fileData"] for r in results
+                      if r.get("status") == "success" and isinstance(r.get("fileData"), dict)]
+    link.failures = [{"file_name": r.get("fileName") or name, "message": r.get("message")}
+                     for (name, _, _), r in zip(files, results) if r.get("status") != "success"]
+    emit_create_audit(
+        actor=actor, content_type=f"media:{link.media_type}",
+        title=f"{len(link.file_data)} file(s) uploaded", document={"files": [n for n, _, _ in files]},
+        outcome="success" if link.file_data else "failure", content_id=None,
+        error=None if link.file_data else "every file was rejected", status_code=200,
+        event="media_upload",
+    )
+    if not link.file_data:
+        reasons = "; ".join(f"{f['file_name']}: {f['message']}" for f in link.failures)
+        return f"None of the files were accepted ({reasons})."
+    link.used = True
+    return None
+
+
+async def _upload_page(request: Any):
+    """GET shows the file picker for a live link; POST uploads the chosen files."""
+    from starlette.responses import HTMLResponse
+
+    link = _upload_links.get(request.path_params.get("link_id", ""))
+    if link is None:
+        return HTMLResponse(render_upload_message("This upload link is not valid."),
+                            status_code=404, headers=PAGE_HEADERS)
+    if link.used:
+        return HTMLResponse(render_upload_done(link), headers=PAGE_HEADERS)
+    if link.expired:
+        return HTMLResponse(render_upload_message(
+            "This upload link has expired. Ask Claude for a new one."),
+            status_code=410, headers=PAGE_HEADERS)
+    action = UPLOAD_PATH.format(link_id=link.id)
+    if request.method == "GET":
+        return HTMLResponse(render_upload_form(link, action), headers=PAGE_HEADERS)
+    error = await _receive_upload(link, request)
+    if error:
+        return HTMLResponse(render_upload_form(link, action, error),
+                            status_code=400, headers=PAGE_HEADERS)
+    return HTMLResponse(render_upload_done(link), headers=PAGE_HEADERS)
+
+
+if _settings.create_enabled and _settings.is_http:
+    mcp.custom_route(UPLOAD_PATH, methods=["GET", "POST"])(_upload_page)
 
 
 if _settings.create_enabled:
@@ -1468,6 +1637,9 @@ if _settings.create_enabled:
         )
     )(update_published_content)
     mcp.tool(annotations=_write)(upload_media_from_urls)
+    if _settings.is_http:
+        mcp.tool(annotations=_write)(create_upload_link)
+        mcp.tool(annotations=_read_only)(get_uploaded_files)
 
 
 # --------------------------------------------------------------------------- #

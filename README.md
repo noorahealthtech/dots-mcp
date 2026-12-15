@@ -334,6 +334,8 @@ its **60 write requests/minute** limit.
 | `preview_content_update` | — | Validates a `$set` of dot paths against the template and checks the document exists and is published. |
 | `update_published_content` | `quickUpdateContent` | Applies the `$set` in place, only with `confirm_update=true`. Tag and rich-text fields are replaced whole; `null` clears an optional field. |
 | `upload_media_from_urls` | `uploadMediaToGCS` (URL mode) | The platform fetches public URLs and returns `fileData`; put that list unchanged into an `ImageInput`/`PDFInput` field. |
+| `create_upload_link` | — | Remote only. A one-time link (30 min, up to 10 files of 25 MB) where the person picks photos/files from their own phone or laptop; this server sends them to DOTS (`uploadMediaToGCS`, multipart mode) with their own DOTS account. For files attached to a chat, which the model cannot forward. |
+| `get_uploaded_files` | — | Collects the `fileData` from that link (`waiting` / `uploaded` / `expired`); only the person who asked for the link can read it. |
 
 ### Where the field contract comes from
 
