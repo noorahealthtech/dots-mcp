@@ -62,6 +62,28 @@ Deploy = Docker Compose (`docker-compose.yml` at root) behind your own nginx; se
   (web-app deep link `{KMS_WEB_URL}/published-page/{contentType}?id={_id}`).
 - `scripts/build_schema.py` — regenerates `kms_schema.json` from the live tenant (content types +
   counts + harvested tag `values`). Re-run to refresh.
+- **Write path** (create / update / upload, off unless `KMS_CREATE_ENABLED`):
+  `template_registry.py` turns `GET /api/tpl/getAllTpls` (the web app's form templates)
+  into the registry; `scripts/build_create_schema.py` regenerates
+  `data/kms_create_schema.default.json` from it. `create_schema.py` loads it (`kind`
+  content|tag, per-field `show_when`). `create_validation.py` validates creates and
+  `$set` updates (rich text = `editorState`; choices canonicalised to the template's
+  display; hidden fields rejected; tags verified to exist; person tags via
+  `client.get_users`). Server tools: `get_creation_template`, `preview_content_creation`,
+  `create_and_publish_content`, `preview_content_update`, `update_published_content`,
+  `upload_media_from_urls`. `scripts/staging_write_smoke.py` = live end-to-end check;
+  `scripts/staging_all_types_smoke.py` = create/read/update every type and form variant.
+- **Per-user DOTS sign-in** (`KMS_DOTS_LOGIN`, remote only): `dots_accounts.py` + the
+  `/auth/dots/link` page in the OAuth bridge. After Google, the person enters their DOTS
+  password (email fixed to the Google email) -> `/api/auth/login` -> their token, stored
+  Fernet-encrypted (`KMS_USER_TOKEN_KEY`/`KMS_USER_TOKEN_STORE`); the password is never
+  kept. Writes run inside `using_write_token(...)` so `KmsClient._post_write` sends the
+  person's token; reads stay on the shared token. No connected account = writes refused.
+- **Upload links** (remote only): `upload_links.py` + `/upload/{link_id}` and the
+  `create_upload_link`/`get_uploaded_files` tools. Chat attachments never reach a tool as
+  bytes, so the person picks files on a one-time page (30 min, single use, owner-only
+  results) and the server forwards them multipart via `KmsClient.upload_media_files` as
+  that person. nginx in front must allow the body size (`client_max_body_size`).
 - `settings.py` — `Settings.from_env()`; auto-mock when creds absent. Also carries the
   transport knobs (`transport`/`host`/`port`/`stateless_http`/`json_response`, env
   `KMS_TRANSPORT`/`KMS_HOST`/`KMS_PORT`/…) and `is_http`.
@@ -138,5 +160,7 @@ tests passing; when adding a tool, add it to `EXPECTED_TOOLS` in `tests/test_ser
 ## Git / commits
 
 - **Do NOT add co-author credits** (no `Co-Authored-By` trailer) to commits in this repo.
+- Writes: remote needs OAuth; `KMS_CREATE_LOCAL_ACTOR` enables stdio writes for
+  staging/dev only (refused under HTTP). Never retry a write automatically.
 - `.env`, `kms_schema.json`, and `tmp/` are gitignored — never commit secrets or local scratch
   (e.g. `tmp/mcp-explainer.html`).

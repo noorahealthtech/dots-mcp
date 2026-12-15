@@ -12,7 +12,9 @@ randomness), so the same query always yields the same data.
 
 from __future__ import annotations
 
+import copy
 import hashlib
+import json
 from typing import Any
 
 from .configs import validate_configs
@@ -112,6 +114,117 @@ def _iso(day: int) -> str:
 class MockKmsClient:
     """Drop-in replacement for ``KmsClient`` that never touches the network."""
 
+    def __init__(self) -> None:
+        self._created: dict[tuple[str, str], dict[str, Any]] = {}
+        self._create_sequence = 0
+
+    async def create_and_publish(
+        self, content_type: str, document: dict[str, Any]
+    ) -> dict[str, Any]:
+        self._create_sequence += 1
+        canonical = json.dumps(
+            document, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+        doc_id = _object_id(f"{content_type}:{canonical}:{self._create_sequence}")
+        timestamp = _iso(self._create_sequence)
+
+        created = copy.deepcopy(document)
+        meta = created.get("meta")
+        if not isinstance(meta, dict):
+            meta = {}
+            created["meta"] = meta
+        meta["kp_content_type"] = content_type
+        meta["kp_contributed_by"] = {
+            "_id": _object_id("mock-contributor"),
+            "name": "Mock Contributor",
+            "email": "mock@example.test",
+            "profileType": "nooraUsers",
+        }
+        created.update(
+            {
+                "_id": doc_id,
+                "kp_published_status": "published",
+                "kp_date_created": timestamp,
+                "kp_date_published": timestamp,
+                "createdAt": timestamp,
+                "updatedAt": timestamp,
+            }
+        )
+        self._created[(content_type, doc_id)] = created
+        return {"content": copy.deepcopy(created)}
+
+    async def quick_update(
+        self, content_type: str, content_id: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        stored = self._created.get((content_type, content_id))
+        if stored is None:
+            from .errors import KmsApiError
+
+            raise KmsApiError(
+                "quickUpdateContent returned errors",
+                errors=[{"name": "Error", "msg": f"Couldn't find this {content_type}"}],
+                status_code=404,
+            )
+        for path, value in (body.get("$set") or {}).items():
+            section, _, key = path.partition(".")
+            target = stored.setdefault(section, {})
+            if value is None:
+                target.pop(key, None)
+            else:
+                target[key] = copy.deepcopy(value)
+        self._create_sequence += 1
+        stored["kp_date_last_saved"] = _iso(self._create_sequence)
+        return {"content": copy.deepcopy(stored)}
+
+    async def upload_media(
+        self, configs: dict[str, Any], urls: list[str]
+    ) -> list[dict[str, Any]]:
+        folder = configs.get("folderName", "files")
+        results: list[dict[str, Any]] = []
+        for url in urls:
+            filename = url.rstrip("/").rsplit("/", 1)[-1] or "file"
+            ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+            if ext in {"txt", "exe"}:
+                results.append(
+                    {"status": "error", "message": "general_invalidFileFormat",
+                     "fileName": filename}
+                )
+                continue
+            name = f"mock/{folder}/{_object_id(url)[:8]}_{filename}"
+            results.append(
+                {
+                    "status": "success",
+                    "fileData": {
+                        "name": name,
+                        "bucket": "mock-bucket",
+                        "contentType": "application/pdf" if ext == "pdf" else "image/jpeg",
+                        "size": 1024,
+                        "publicUrl": f"https://storage.example.test/mock-bucket/{name}",
+                        "originalFilename": filename,
+                        "mediaHost": "gcs",
+                        "format": ext or "jpeg",
+                    },
+                }
+            )
+        return results
+
+    async def upload_media_files(
+        self, configs: dict[str, Any], files: list[tuple[str, bytes, str]]
+    ) -> list[dict[str, Any]]:
+        """Same as the URL mode, keyed on each file's name (size from the content)."""
+        results = await self.upload_media(
+            configs, [f"https://upload.local/{name}" for name, _, _ in files]
+        )
+        for result, (_, content, _) in zip(results, files):
+            if result.get("status") == "success":
+                result["fileData"]["size"] = len(content)
+        return results
+
+    async def get_users(
+        self, profile_type: str, ids: list[str]
+    ) -> list[dict[str, Any]]:
+        return [{"_id": user_id, "name": f"Mock User {user_id[-4:]}"} for user_id in ids]
+
     async def get_data(self, configs: dict[str, Any]) -> dict[str, Any]:
         # Behave like the real API on the content/profile invariant.
         validate_configs(configs)
@@ -122,16 +235,22 @@ class MockKmsClient:
         find_query = configs.get("findQuery") or {}
         facets = configs.get("facet")
 
+        created_docs = [
+            copy.deepcopy(doc)
+            for (type_id, _), doc in reversed(self._created.items())
+            if type_id == primary
+        ]
+        all_docs = created_docs + [
+            self._doc(primary, i, search_term) for i in range(_TOTAL)
+        ]
+
         # --- Count-only / faceting mode (useCountDAL) ---
         # count_only and facet_counts hit this branch: no documents are fetched.
         if configs.get("useCountDAL") or facets:
             if find_query:
-                n = sum(
-                    1 for i in range(_TOTAL)
-                    if _doc_matches(self._doc(primary, i, search_term), find_query)
-                )
+                n = sum(1 for doc in all_docs if _doc_matches(doc, find_query))
             else:
-                n = _TOTAL
+                n = len(all_docs)
             result: dict[str, Any] = {"count": n}
             if facets:
                 result["facets"] = self._facets(facets)
@@ -141,17 +260,26 @@ class MockKmsClient:
         # --- Fetch-by-id (get_document / get_documents) ---
         id_cond = find_query.get("_id")
         if isinstance(id_cond, str):
-            return {"data": [self._doc_for_id(primary, id_cond)], "count": 1}
+            document = self._created.get((primary, id_cond))
+            if document is None:
+                document = self._doc_for_id(primary, id_cond)
+            return {"data": [copy.deepcopy(document)], "count": 1}
         if isinstance(id_cond, dict) and "$in" in id_cond:
             ids = id_cond.get("$in") or []
-            return {"data": [self._doc_for_id(primary, i) for i in ids], "count": len(ids)}
+            documents = [
+                copy.deepcopy(
+                    self._created.get((primary, doc_id))
+                    or self._doc_for_id(primary, doc_id)
+                )
+                for doc_id in ids
+            ]
+            return {"data": documents, "count": len(documents)}
 
         # --- Normal paginated listing ---
         limit = configs.get("limit")
         skip = int(configs.get("skip") or 0)
         want_count = configs.get("countData", True)
 
-        all_docs = [self._doc(primary, i, search_term) for i in range(_TOTAL)]
         # Honor findQuery conditions: tag filters (tags.<coll>.data.<field>), the
         # {"_id": {"$ne": id}} exclusion used by related_documents, date ranges, $and/$or.
         if find_query:

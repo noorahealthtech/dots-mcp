@@ -9,14 +9,42 @@ Run as a local stdio server: ``dots-kms-mcp`` (or ``python -m dots_kms_mcp``).
 
 from __future__ import annotations
 
+import contextlib
 import sys
-from typing import Any, NoReturn
+from typing import Any, Iterator, NoReturn
 
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
 
-from .auth import build_auth
+from .audit import CreateActor, emit_create_audit
+from .auth import _public_url, build_auth
 from .configs import build_configs, date_query, merge_find_query, tag_query
-from .errors import KmsError
+from .create_schema import load_create_schema
+from .dots_accounts import (
+    LINK_PAGE_HEADERS,
+    build_dots_accounts,
+    render_link_page,
+    using_write_token,
+)
+from .upload_links import (
+    MAX_FILE_BYTES,
+    MAX_FILES,
+    MAX_REQUEST_BYTES,
+    PAGE_HEADERS,
+    UploadLinkStore,
+    render_upload_done,
+    render_upload_form,
+    render_upload_message,
+    safe_filename,
+)
+from .create_validation import (
+    ValidationIssue,
+    ValidationResult,
+    validate_create_document,
+    validate_update,
+)
+from .errors import KmsAuthError, KmsError
 from .getdata_client import build_client
 from .schema import (
     _cached_schema,
@@ -37,7 +65,9 @@ _settings = Settings.from_env()
 # Under the HTTP transport the connector may require OAuth (Google-delegated). Under
 # stdio there is no auth — the spec says stdio takes creds from the environment — so
 # the bridge is only built for HTTP, which also keeps the mock/stdio test path clean.
-_auth = build_auth(_settings) if _settings.is_http else None
+_dots_accounts = build_dots_accounts(_settings) if _settings.is_http else None
+_auth = build_auth(_settings, _dots_accounts) if _settings.is_http else None
+_settings.validate_dots_login(oauth_configured=_auth is not None)
 
 _fastmcp_kwargs: dict[str, Any] = {
     "instructions": (
@@ -89,7 +119,46 @@ if _auth is not None:
             )
         return RedirectResponse(location, status_code=302)
 
+    if _dots_accounts is not None:
+        from urllib.parse import parse_qs
+
+        from starlette.responses import HTMLResponse
+
+        def _link_page(session: str, email: str, error: str | None, status: int = 200):
+            page = render_link_page(email=email, session=session, action=_auth.dots_link_path,
+                                    web_url=_settings.web_url, error=error)
+            return HTMLResponse(page, status_code=status, headers=LINK_PAGE_HEADERS)
+
+        @mcp.custom_route(_auth.dots_link_path, methods=["GET"])
+        async def _dots_link_form(request: "Request"):
+            session = request.query_params.get("session") or ""
+            email = _provider.link_session_email(session)
+            if email is None:
+                return HTMLResponse("This sign-in page has expired. Connect again from Claude.",
+                                    status_code=400, headers=LINK_PAGE_HEADERS)
+            return _link_page(session, email, None)
+
+        @mcp.custom_route(_auth.dots_link_path, methods=["POST"])
+        async def _dots_link_submit(request: "Request"):
+            # Parsed by hand to avoid a python-multipart dependency; the form is tiny.
+            form = parse_qs((await request.body())[:8192].decode("utf-8", "replace"))
+            session = (form.get("session") or [""])[0]
+            password = (form.get("password") or [""])[0]
+            skip = (form.get("choice") or [""])[0] == "skip"
+            email = _provider.link_session_email(session)
+            outcome = await _provider.complete_dots_link(session, password, skip)
+            del password, form
+            if outcome.redirect:
+                return RedirectResponse(outcome.redirect, status_code=303)
+            if email is None or _provider.link_session_email(session) is None:
+                return HTMLResponse(outcome.error or "Expired", status_code=400,
+                                    headers=LINK_PAGE_HEADERS)
+            return _link_page(session, email, outcome.error, status=401)
+
 _client = build_client(_settings)
+_create_registry = (
+    load_create_schema(_settings.create_schema_path) if _settings.create_enabled else None
+)
 
 # Hard ceiling on how many documents `collect` will pull, to protect context size.
 MAX_COLLECT = 200
@@ -739,6 +808,838 @@ async def query_getdata(configs: dict[str, Any]) -> dict[str, Any]:
         return await _client.get_data(configs)
     except KmsError as exc:
         _raise_readable(exc)
+
+
+# --------------------------------------------------------------------------- #
+# Content creation (conditionally registered for authenticated HTTP only)
+# --------------------------------------------------------------------------- #
+def _require_create_actor() -> CreateActor:
+    """Resolve the initiating Google identity from the current MCP auth context.
+
+    Under stdio with ``KMS_CREATE_LOCAL_ACTOR`` set (local staging/dev testing), the
+    configured email is the actor; there is no OAuth session to read it from.
+    """
+    if _auth is None and _settings.create_local_actor and _settings.transport == "stdio":
+        return CreateActor(subject="local", email=_settings.create_local_actor)
+    if _auth is None:
+        raise ValueError("Content creation is unavailable because OAuth is not configured")
+    access_token = get_access_token()
+    if access_token is None:
+        raise ValueError("Content creation requires an authenticated MCP access token")
+    subject = access_token.subject
+    if not subject:
+        raise ValueError("Content creation requires an authenticated Google subject")
+    identity = _auth.provider.identity_for_subject(subject)
+    if identity is None or not identity.email:
+        raise ValueError("The authenticated Google identity is unavailable; sign in again")
+    return CreateActor(subject=subject, email=identity.email)
+
+
+_RECONNECT_HINT = (
+    "Reconnect the Dots KMS connector (disconnect and connect again in your Claude "
+    "settings) and enter your DOTS password when asked."
+)
+
+
+def _user_write_token(actor: CreateActor) -> str | None:
+    """The actor's own DOTS token for a write, when per-user DOTS sign-in is on.
+
+    Returns None when it is off (writes use the shared token, as before). When it is
+    on, a write without a connected DOTS account is refused rather than falling back
+    to the shared token, so nothing is ever written under someone else's name.
+    """
+    if _dots_accounts is None:
+        return None
+    link = _dots_accounts.store.get(actor.subject, actor.email)
+    if link is None:
+        raise ValueError(
+            f"Your DOTS account ({actor.email}) is not connected, so you can search and "
+            f"read but not create or edit. {_RECONNECT_HINT}"
+        )
+    return link.token
+
+
+def _written_as(actor: CreateActor) -> dict[str, Any]:
+    """Whose DOTS account a write by this actor uses, stated for the model and user."""
+    if _dots_accounts is None:
+        return {
+            "dots_account": "shared service account",
+            "contributor_recorded_by_dots": "the shared service account",
+            "note": (
+                "This connector writes with one shared DOTS account; DOTS records it as the "
+                f"contributor. {actor.email} is kept in the connector's audit log."
+            ),
+        }
+    link = _dots_accounts.store.get(actor.subject, actor.email)
+    if link is None:
+        return {
+            "dots_account": None,
+            "contributor_recorded_by_dots": None,
+            "note": (
+                f"{actor.email} has not connected their DOTS account, so writing will be "
+                f"refused. {_RECONNECT_HINT}"
+            ),
+        }
+    return {
+        "dots_account": link.email,
+        "contributor_recorded_by_dots": link.email,
+        "note": (
+            f"The write is made with {link.email}'s own DOTS account: DOTS records them as "
+            "the contributor (meta.kp_contributed_by) and applies their role's permissions."
+        ),
+    }
+
+
+@contextlib.contextmanager
+def _writing_as(actor: CreateActor, token: str | None) -> Iterator[None]:
+    """Send the enclosed write with the actor's token; forget it if DOTS rejects it."""
+    try:
+        with using_write_token(token):
+            yield
+    except KmsAuthError as exc:
+        if token is not None and _dots_accounts is not None and "token" in str(
+            getattr(exc, "detail", "") or exc
+        ).lower():
+            _dots_accounts.store.drop(actor.subject)
+            raise ValueError(
+                f"DOTS no longer accepts your sign-in (it may have expired or your password "
+                f"changed). {_RECONNECT_HINT}"
+            ) from exc
+        raise
+
+
+def _require_create_content_type(content_type: str) -> None:
+    if not _settings.create_allows(content_type):
+        raise ValueError(f"{content_type} is not enabled for content creation")
+
+
+def _issue_dict(issue: ValidationIssue) -> dict[str, str]:
+    return {"path": issue.path, "code": issue.code, "message": issue.message}
+
+
+_MODEL_RETRYABLE_CREATE_CODES = {
+    "field_hidden",
+    "invalid_media",
+    "invalid_tag",
+    "tag_display_mismatch",
+    "tag_id_mismatch",
+    "invalid_choice_shape",
+    "invalid_date",
+    "invalid_date_range",
+    "invalid_lexical_root",
+    "invalid_link",
+    "invalid_number",
+    "invalid_rich_text",
+    "invalid_text",
+    "invalid_url",
+    "not_writable",
+    "reversed_date_range",
+    "rich_text_mismatch",
+    "tag_collection_mismatch",
+    "unknown_path",
+}
+_TECH_CONFIGURATION_CREATE_CODES = {
+    "choice_options_unconfigured",
+    "invalid_tag_schema",
+    "schema_incomplete",
+    "unknown_content_type",
+    "unsupported_component",
+}
+
+
+def _creation_support(
+    content_type: str, issues: list[ValidationIssue]
+) -> dict[str, Any]:
+    fields = sorted({issue.path for issue in issues if issue.path != "content_type"})
+    version = _create_registry.version if _create_registry is not None else "unavailable"
+    return {
+        "code": "KMS_CREATE_CONFIGURATION_REQUIRED",
+        "content_type": content_type,
+        "schema_version": version,
+        "fields": fields,
+        "issues": sorted({issue.code for issue in issues}),
+        "details": [_issue_dict(issue) for issue in issues],
+        "action": (
+            "Ask the DOTS MCP technical team to complete the creation registry "
+            "for this content type and restart the connector."
+        ),
+    }
+
+
+def _preview_resolution(
+    content_type: str, validation: ValidationResult
+) -> dict[str, Any]:
+    if not validation.valid:
+        configuration_errors = [
+            issue
+            for issue in validation.errors
+            if issue.code in _TECH_CONFIGURATION_CREATE_CODES
+        ]
+        if configuration_errors:
+            return {
+                "status": "needs_tech_configuration",
+                "model_retry_allowed": False,
+                "max_model_retries": 0,
+                "action": (
+                    "Do not retry. Share the support details with the DOTS MCP "
+                    "technical team."
+                ),
+                "support": _creation_support(content_type, configuration_errors),
+            }
+        if validation.errors and all(
+            issue.code in _MODEL_RETRYABLE_CREATE_CODES
+            for issue in validation.errors
+        ):
+            return {
+                "status": "model_retryable",
+                "model_retry_allowed": True,
+                "max_model_retries": 1,
+                "action": "Correct the listed payload formats and retry preview once.",
+                "support": None,
+            }
+        return {
+            "status": "needs_user_input",
+            "model_retry_allowed": False,
+            "max_model_retries": 0,
+            "action": (
+                "Ask the user for missing or ambiguous information; do not invent "
+                "values."
+            ),
+            "support": None,
+        }
+
+    if validation.commit_ready:
+        return {
+            "status": "ready",
+            "model_retry_allowed": False,
+            "max_model_retries": 0,
+            "action": "Preview is valid. Ask for explicit confirmation before publishing.",
+            "support": None,
+        }
+
+    configuration_warnings = [
+        issue
+        for issue in validation.warnings
+        if issue.code in _TECH_CONFIGURATION_CREATE_CODES
+    ]
+    return {
+        "status": "preview_only",
+        "model_retry_allowed": False,
+        "max_model_retries": 0,
+        "action": (
+            "Preview is valid, but publishing is disabled until the technical team "
+            "completes the creation configuration."
+        ),
+        "support": _creation_support(content_type, configuration_warnings),
+    }
+
+
+def _creation_title(document: dict[str, Any]) -> str:
+    main = document.get("main")
+    title = main.get("title") if isinstance(main, dict) else None
+    return title if isinstance(title, str) else ""
+
+
+def _validation_error(issues: tuple[ValidationIssue, ...]) -> str:
+    details = "; ".join(
+        f"{issue.path} [{issue.code}]: {issue.message}" for issue in issues
+    )
+    return f"Content creation validation failed: {details}"
+
+
+async def preview_content_creation(
+    content_type: str, document: dict[str, Any]
+) -> dict[str, Any]:
+    """Validate a candidate before using the immediate-publication create tool.
+
+    Call get_creation_template(content_type) first to see the fields, their shapes,
+    which are required, the legal choice values and which fields only apply for some
+    choices. Then call this before create_and_publish_content. Preview never creates
+    content, but the corresponding create operation publishes immediately.
+
+    document is {"main": {...}, "tags": {...}} keyed by the template's field paths:
+    main.title is always required. Shapes: text/URL = string; number = number; date =
+    ISO 8601 string ("2026-08-11T18:00:00.000Z"); date range = [start, end]; single
+    choice = {"value": "<option value>"}; multiple choice = [{"value": ...}, ...] (the
+    display label is filled in for you); rich text = {"isLexical": true, "allText",
+    "editorState": {"root": {...}}} (allText must equal the editor text); tag field =
+    {"collectionId": "<tagType>", "data": [{"_id", "display", "tagId"}]} for EXISTING
+    tags (look them up with resolve_tag); link embed = {"url": "https://..."}; image/PDF
+    = a list of fileData objects returned by upload_media_from_urls, unchanged.
+
+    The same tool creates TAGS: pass a tag type (subject, stakeholder, facility,
+    districts, ...) as content_type; preview reports tag_exists when a published tag
+    with that title is already there, so reuse it rather than duplicating it.
+
+    Only registry-approved paths are accepted: system metadata such as
+    meta.kp_contributed_by cannot be overridden. The returned actor is the initiating
+    Google user; `written_as` says whose DOTS account the write would use and so who
+    DOTS records as the contributor. Report that to the user as given; do not assume a
+    shared service account. Follow the returned resolution exactly: retry once only when
+    model_retry_allowed is true; ask the user for needs_user_input; for
+    needs_tech_configuration, do not retry and share the support block verbatim. Never
+    invent missing facts, tags, or choice values.
+    """
+    _require_create_content_type(content_type)
+    actor = _require_create_actor()
+    if _create_registry is None:
+        raise ValueError("Content creation registry is unavailable")
+    try:
+        validation = await validate_create_document(
+            content_type,
+            document,
+            _create_registry,
+            _client,
+            require_commit_ready=False,
+        )
+    except KmsError as exc:
+        _raise_readable(exc)
+    return {
+        "valid": validation.valid,
+        "commit_ready": validation.commit_ready,
+        "document": validation.document,
+        "errors": [_issue_dict(issue) for issue in validation.errors],
+        "warnings": [_issue_dict(issue) for issue in validation.warnings],
+        "actor": {"email": actor.email},
+        "written_as": _written_as(actor),
+        "publishes_immediately": True,
+        "publication_warning": (
+            "Creating this content publishes it immediately; preview does not create it."
+        ),
+        "resolution": _preview_resolution(content_type, validation),
+    }
+
+
+async def create_and_publish_content(
+    content_type: str,
+    document: dict[str, Any],
+    confirm_publish: bool = False,
+) -> dict[str, Any]:
+    """Validate, create, and immediately publish one DOTS document.
+
+    Run preview_content_creation first, then pass confirm_publish=True only after the
+    user confirms immediate publication. The candidate is revalidated on every call.
+    System metadata, including meta.kp_contributed_by, cannot be overridden; only
+    existing tags may be referenced; attach files by passing fileData objects from
+    upload_media_from_urls. Works for content records and tag types alike. The initiating
+    actor is resolved only from MCP Google OAuth; `written_as` says whose DOTS account
+    made the write (with per-user DOTS sign-in, the person's own, so DOTS records them as
+    the contributor). A failed or timed-out create must not be retried
+    automatically because the original request may have succeeded.
+    """
+    _require_create_content_type(content_type)
+    if not confirm_publish:
+        raise ValueError(
+            "Immediate publication requires confirm_publish=True after a successful preview"
+        )
+    actor = _require_create_actor()
+    user_token = _user_write_token(actor)
+    if _create_registry is None:
+        raise ValueError("Content creation registry is unavailable")
+
+    audit_document = document
+    try:
+        validation = await validate_create_document(
+            content_type,
+            document,
+            _create_registry,
+            _client,
+            require_commit_ready=True,
+        )
+        audit_document = validation.document
+        if not validation.valid:
+            error = _validation_error(validation.errors)
+            emit_create_audit(
+                actor=actor,
+                content_type=content_type,
+                title=_creation_title(audit_document),
+                document=audit_document,
+                outcome="failure",
+                content_id=None,
+                error=error,
+                status_code=None,
+            )
+            raise ValueError(error)
+
+        with _writing_as(actor, user_token):
+            result = await _client.create_and_publish(content_type, validation.document)
+    except KmsError as exc:
+        emit_create_audit(
+            actor=actor,
+            content_type=content_type,
+            title=_creation_title(audit_document),
+            document=audit_document,
+            outcome="failure",
+            content_id=None,
+            error=getattr(exc, "detail", None) or str(exc),
+            status_code=getattr(exc, "status_code", None),
+        )
+        _raise_readable(exc)
+
+    content = result["content"]
+    _annotate(content, content_type)
+    content_id = content.get("_id")
+    emit_create_audit(
+        actor=actor,
+        content_type=content_type,
+        title=_creation_title(validation.document),
+        document=validation.document,
+        outcome="success",
+        content_id=content_id if isinstance(content_id, str) else None,
+        error=None,
+        status_code=200,
+    )
+    return {
+        **result,
+        "actor": {"email": actor.email},
+        "written_as": _written_as(actor),
+        "publishes_immediately": True,
+    }
+
+
+def _require_registry():
+    if _create_registry is None:
+        raise ValueError("Content creation registry is unavailable")
+    return _create_registry
+
+
+def _field_contract(rule: Any) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "component": rule.component,
+        "required": rule.required,
+        "writable": rule.writable,
+    }
+    if rule.options:
+        entry["options"] = [
+            {"value": value, "display": display.strip()} for value, display in rule.options
+        ]
+    if rule.collection_id:
+        entry["tag_type"] = rule.collection_id
+        entry["cardinality"] = rule.cardinality
+        entry["item_shape"] = (
+            {"_id": "<user _id>", "display": "<person's name>"}
+            if rule.collection_id == "nooraUsers"
+            else {"_id": "<tag _id>", "display": "<tag title>", "tagId": "<tag slug>"}
+        )
+    if rule.show_when is not None:
+        entry["only_when"] = {
+            "field": rule.show_when.path,
+            "is_one_of": list(rule.show_when.any_of),
+        }
+    return entry
+
+
+async def get_creation_template(content_type: str | None = None) -> dict[str, Any]:
+    """Describe what can be created and exactly which fields a type takes.
+
+    With no content_type: lists every type you may create here, as kind "content"
+    (reports, routineVisits, successStory, ...) or kind "tag" (subject, facility,
+    districts, ...). With a content_type: returns every field path with its component,
+    whether it is required, legal choice options, the tag type a tag field points at,
+    and "only_when" for fields that apply (and are only then required) when another
+    choice field holds one of the listed values. Leave out fields whose only_when is
+    not met. Use this before preview_content_creation; never guess field paths.
+    """
+    registry = _require_registry()
+    if content_type is None:
+        return {
+            "schema_version": registry.version,
+            "content_types": [
+                {
+                    "content_type": ct,
+                    "kind": schema.kind,
+                    "fields": len(schema.fields),
+                    "ready": schema.commit_ready,
+                }
+                for ct, schema in sorted(registry.content_types.items())
+                if _settings.create_allows(ct)
+            ],
+        }
+    _require_create_content_type(content_type)
+    schema = registry.content_types.get(content_type)
+    if schema is None:
+        raise ValueError(f"No creation schema is configured for {content_type}")
+    return {
+        "content_type": content_type,
+        "kind": schema.kind,
+        "schema_version": registry.version,
+        "ready": schema.commit_ready,
+        "missing_contract": list(schema.missing_contract),
+        "fields": {path: _field_contract(rule) for path, rule in schema.fields.items()},
+        "server_sets": [
+            "kp_published_status",
+            "kp_date_published",
+            "kp_date_created",
+            "meta.kp_contributed_by",
+            "meta.kp_content_type",
+        ],
+    }
+
+
+def _update_resolution(validation: ValidationResult) -> dict[str, Any]:
+    if validation.valid and not validation.commit_ready:
+        return {
+            "status": "preview_only",
+            "action": (
+                "Preview is valid, but updating is disabled until the technical team "
+                "completes the creation configuration for this type."
+            ),
+        }
+    if validation.valid:
+        return {
+            "status": "ready",
+            "action": "Preview is valid. Ask for explicit confirmation before updating.",
+        }
+    if all(issue.code in _MODEL_RETRYABLE_CREATE_CODES for issue in validation.errors):
+        return {
+            "status": "model_retryable",
+            "action": "Correct the listed payload formats and retry preview once.",
+        }
+    return {
+        "status": "needs_user_input",
+        "action": "Ask the user for missing or ambiguous information; do not invent values.",
+    }
+
+
+async def preview_content_update(
+    content_type: str, content_id: str, set_fields: dict[str, Any]
+) -> dict[str, Any]:
+    """Validate a partial update to a PUBLISHED document without changing anything.
+
+    set_fields maps full dot paths to new values, e.g. {"main.title": "New title",
+    "tags.facility": {"collectionId": "facility", "data": [...]}}. Values use the same
+    shapes as preview_content_creation. A tag field or rich-text field is replaced as a
+    whole (send the complete list / complete text). null clears an optional field;
+    required fields cannot be cleared. The document must exist and be published.
+    Call update_published_content with confirm_update=True only after the user agrees.
+    """
+    _require_create_content_type(content_type)
+    actor = _require_create_actor()
+    registry = _require_registry()
+    try:
+        validation = await validate_update(
+            content_type, content_id, set_fields, registry, _client
+        )
+    except KmsError as exc:
+        _raise_readable(exc)
+    return {
+        "valid": validation.valid,
+        "commit_ready": validation.commit_ready,
+        "body": validation.document,
+        "errors": [_issue_dict(issue) for issue in validation.errors],
+        "warnings": [_issue_dict(issue) for issue in validation.warnings],
+        "actor": {"email": actor.email},
+        "written_as": _written_as(actor),
+        "resolution": _update_resolution(validation),
+    }
+
+
+async def update_published_content(
+    content_type: str,
+    content_id: str,
+    set_fields: dict[str, Any],
+    confirm_update: bool = False,
+) -> dict[str, Any]:
+    """Apply a partial update to a published document in place (quickUpdateContent).
+
+    Run preview_content_update first and pass confirm_update=True only after the user
+    confirms. Only the named fields change and the document stays published. The
+    writing DOTS account (see `written_as`) can update documents it created; editing
+    someone else's needs MODERATE permission on the type (the API answers "not authorized" otherwise).
+    A failed or timed-out update must not be retried automatically.
+    """
+    _require_create_content_type(content_type)
+    if not confirm_update:
+        raise ValueError("Updating requires confirm_update=True after a successful preview")
+    actor = _require_create_actor()
+    user_token = _user_write_token(actor)
+    registry = _require_registry()
+    body: dict[str, Any] = {"$set": set_fields}
+    title = ""
+    try:
+        validation = await validate_update(
+            content_type, content_id, set_fields, registry, _client,
+            require_commit_ready=True,
+        )
+        body = validation.document
+        new_title = body["$set"].get("main.title") if isinstance(body.get("$set"), dict) else None
+        title = new_title if isinstance(new_title, str) else ""
+        if not validation.valid:
+            error = _validation_error(validation.errors)
+            emit_create_audit(
+                actor=actor, content_type=content_type, title=title, document=body,
+                outcome="failure", content_id=content_id, error=error,
+                status_code=None, event="content_update",
+            )
+            raise ValueError(error)
+        with _writing_as(actor, user_token):
+            result = await _client.quick_update(content_type, content_id, body)
+    except KmsError as exc:
+        emit_create_audit(
+            actor=actor, content_type=content_type, title=title, document=body,
+            outcome="failure", content_id=content_id,
+            error=getattr(exc, "detail", None) or str(exc),
+            status_code=getattr(exc, "status_code", None), event="content_update",
+        )
+        _raise_readable(exc)
+    content = result["content"]
+    _annotate(content, content_type)
+    emit_create_audit(
+        actor=actor, content_type=content_type, title=title, document=body,
+        outcome="success", content_id=content_id, error=None, status_code=200,
+        event="content_update",
+    )
+    return {**result, "actor": {"email": actor.email}, "written_as": _written_as(actor)}
+
+
+MEDIA_TYPES = {
+    "image": "images",
+    "pdf": "pdfs",
+    "audio": "audio",
+    "video": "videos",
+    "files": "files",
+    "resources": "resources",
+}
+MAX_MEDIA_URLS = 10
+
+
+async def upload_media_from_urls(
+    urls: list[str], media_type: str, folder_name: str | None = None
+) -> dict[str, Any]:
+    """Upload files by URL so they can be attached to a document.
+
+    The platform downloads each URL itself, so every URL must be publicly reachable
+    without login (a Google Drive link must be a direct-download link). media_type
+    decides the accepted formats and should match the field you will fill: "image"
+    (jpeg/png/jpg/webp) for ImageInput, "pdf" for PDFInput; also "audio", "video",
+    "files" (pdf/csv) or "resources". Returns file_data: put that list, unchanged, as the
+    field's value (e.g. main.uploadPdf) in preview_content_creation. Never hand-write or
+    trim these objects. Uploaded files are publicly served, so never upload anything
+    private. For photos or files on the user's own device (including ones attached to
+    this chat, which you cannot forward), use create_upload_link instead.
+    """
+    actor = _require_create_actor()
+    user_token = _user_write_token(actor)
+    if media_type not in MEDIA_TYPES:
+        raise ValueError(f"media_type must be one of {', '.join(MEDIA_TYPES)}")
+    if not isinstance(urls, list) or not urls:
+        raise ValueError("Pass at least one URL")
+    if len(urls) > MAX_MEDIA_URLS:
+        raise ValueError(f"Upload at most {MAX_MEDIA_URLS} URLs per call")
+    bad = [u for u in urls if not (isinstance(u, str) and u.startswith(("http://", "https://")))]
+    if bad:
+        raise ValueError(f"Not an http(s) URL: {bad[0]!r}")
+    configs = {"folderName": folder_name or MEDIA_TYPES[media_type], "mediaType": media_type}
+    try:
+        with _writing_as(actor, user_token):
+            results = await _client.upload_media(configs, urls)
+    except KmsError as exc:
+        _raise_readable(exc)
+    file_data = [r["fileData"] for r in results if r.get("status") == "success" and isinstance(r.get("fileData"), dict)]
+    failures = [
+        {"url": url, "message": r.get("message"), "file_name": r.get("fileName")}
+        for url, r in zip(urls, results)
+        if r.get("status") != "success"
+    ]
+    return {
+        "file_data": file_data,
+        "failures": failures,
+        "usage": "Use file_data unchanged as the value of an ImageInput/PDFInput field.",
+    }
+
+
+_upload_links = UploadLinkStore()
+UPLOAD_PATH = "/upload/{link_id}"
+
+
+async def create_upload_link(
+    media_type: str, purpose: str | None = None, folder_name: str | None = None
+) -> dict[str, Any]:
+    """Give the user a one-time link to upload photos or files from their own device.
+
+    Use this whenever the files are on the user's phone or computer, or the user
+    attached them to this chat: you cannot pass chat attachments to a tool, so do not
+    try to rebuild or re-encode them. (For files already at a public URL, use
+    upload_media_from_urls.) media_type decides what the page accepts and should match
+    the field you will fill: "image" (jpeg/png/webp) for ImageInput, "pdf" for PDFInput;
+    also "audio", "video", "files" (pdf/csv) or "resources". purpose is a short line
+    shown on the page, e.g. "Photos for the 24 March Bengaluru routine visit".
+
+    Show upload_url to the user as a clickable link and ask them to upload, then say
+    "done". Then call get_uploaded_files(upload_id) and put its file_data, unchanged,
+    into the file field. Files go up with the user's own DOTS account, are publicly
+    served, and the link works once and expires in 30 minutes. Up to 10 files, 25 MB
+    each.
+    """
+    actor = _require_create_actor()
+    _user_write_token(actor)  # refuse now, not after they pick files
+    if not _settings.is_http:
+        raise ValueError(
+            "Upload links need the remote connector; here, use upload_media_from_urls"
+        )
+    if media_type not in MEDIA_TYPES:
+        raise ValueError(f"media_type must be one of {', '.join(MEDIA_TYPES)}")
+    link = _upload_links.create(
+        subject=actor.subject, email=actor.email, media_type=media_type,
+        folder=folder_name or MEDIA_TYPES[media_type],
+        purpose=(purpose or "").strip()[:200],
+    )
+    return {
+        "upload_id": link.id,
+        "upload_url": _public_url(_settings) + UPLOAD_PATH.format(link_id=link.id),
+        "media_type": media_type,
+        "expires_in_minutes": 30,
+        "max_files": MAX_FILES,
+        "instructions": (
+            "Show upload_url to the user as a clickable link. When they say they have "
+            "uploaded, call get_uploaded_files with upload_id."
+        ),
+    }
+
+
+async def get_uploaded_files(upload_id: str) -> dict[str, Any]:
+    """Collect what the user uploaded through a create_upload_link link.
+
+    status "uploaded": file_data is the list to put, unchanged, into an
+    ImageInput/PDFInput field (failures lists files DOTS rejected, e.g. wrong format).
+    "waiting": nothing uploaded yet; ask the user to finish, then call again.
+    "expired": the link timed out unused; offer a new one.
+    """
+    actor = _require_create_actor()
+    link = _upload_links.get(upload_id)
+    if link is None or link.subject != actor.subject:
+        raise ValueError("Unknown upload link; create a new one with create_upload_link")
+    if link.used:
+        return {
+            "status": "uploaded",
+            "file_data": link.file_data,
+            "failures": link.failures,
+            "usage": "Use file_data unchanged as the value of an ImageInput/PDFInput field.",
+        }
+    return {"status": "expired" if link.expired else "waiting", "file_data": [],
+            "failures": link.failures}
+
+
+async def _receive_upload(link, request: Any) -> str | None:
+    """Store the files from an upload page post. Returns an error to show, or None."""
+    from starlette.datastructures import UploadFile
+    from starlette.formparsers import MultiPartException
+
+    length = request.headers.get("content-length")
+    if not length or not length.isdigit() or int(length) > MAX_REQUEST_BYTES:
+        return f"Too much at once: up to {MAX_FILES} files of {MAX_FILE_BYTES // 2**20} MB each."
+    try:
+        form = await request.form(max_files=MAX_FILES, max_fields=5)
+    except MultiPartException as exc:
+        return f"Could not read the upload ({exc}). Try fewer files."
+    try:
+        uploads = [f for f in form.getlist("files") if isinstance(f, UploadFile) and f.filename]
+        if not uploads:
+            return "Choose at least one file."
+        files: list[tuple[str, bytes, str]] = []
+        for index, upload in enumerate(uploads):
+            content = await upload.read(MAX_FILE_BYTES + 1)
+            name = safe_filename(upload.filename, index)
+            if len(content) > MAX_FILE_BYTES:
+                return f"{name} is larger than {MAX_FILE_BYTES // 2**20} MB."
+            if not content:
+                # DOTS answers an empty file with an HTTP 500, so catch it here.
+                return f"{name} is empty."
+            files.append((name, content, upload.content_type or "application/octet-stream"))
+    finally:
+        await form.close()
+
+    actor = CreateActor(subject=link.subject, email=link.email)
+    try:
+        token = _user_write_token(actor)
+        configs = {"folderName": link.folder, "mediaType": link.media_type}
+        with _writing_as(actor, token):
+            results = await _client.upload_media_files(configs, files)
+    except ValueError as exc:
+        return str(exc)
+    except KmsError as exc:
+        return getattr(exc, "detail", None) or str(exc)
+    link.file_data = [r["fileData"] for r in results
+                      if r.get("status") == "success" and isinstance(r.get("fileData"), dict)]
+    link.failures = [{"file_name": r.get("fileName") or name, "message": r.get("message")}
+                     for (name, _, _), r in zip(files, results) if r.get("status") != "success"]
+    emit_create_audit(
+        actor=actor, content_type=f"media:{link.media_type}",
+        title=f"{len(link.file_data)} file(s) uploaded", document={"files": [n for n, _, _ in files]},
+        outcome="success" if link.file_data else "failure", content_id=None,
+        error=None if link.file_data else "every file was rejected", status_code=200,
+        event="media_upload",
+    )
+    if not link.file_data:
+        reasons = "; ".join(f"{f['file_name']}: {f['message']}" for f in link.failures)
+        return f"None of the files were accepted ({reasons})."
+    link.used = True
+    return None
+
+
+async def _upload_page(request: Any):
+    """GET shows the file picker for a live link; POST uploads the chosen files."""
+    from starlette.responses import HTMLResponse
+
+    link = _upload_links.get(request.path_params.get("link_id", ""))
+    if link is None:
+        return HTMLResponse(render_upload_message("This upload link is not valid."),
+                            status_code=404, headers=PAGE_HEADERS)
+    if link.used:
+        return HTMLResponse(render_upload_done(link), headers=PAGE_HEADERS)
+    if link.expired:
+        return HTMLResponse(render_upload_message(
+            "This upload link has expired. Ask Claude for a new one."),
+            status_code=410, headers=PAGE_HEADERS)
+    action = UPLOAD_PATH.format(link_id=link.id)
+    if request.method == "GET":
+        return HTMLResponse(render_upload_form(link, action), headers=PAGE_HEADERS)
+    error = await _receive_upload(link, request)
+    if error:
+        return HTMLResponse(render_upload_form(link, action, error),
+                            status_code=400, headers=PAGE_HEADERS)
+    return HTMLResponse(render_upload_done(link), headers=PAGE_HEADERS)
+
+
+if _settings.create_enabled and _settings.is_http:
+    mcp.custom_route(UPLOAD_PATH, methods=["GET", "POST"])(_upload_page)
+
+
+if _settings.create_enabled:
+    _settings.validate_create_runtime(oauth_configured=_auth is not None)
+    mcp.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=True,
+        )
+    )(preview_content_creation)
+    mcp.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=False,
+            destructiveHint=False,
+            idempotentHint=False,
+            openWorldHint=True,
+        )
+    )(create_and_publish_content)
+    _read_only = ToolAnnotations(
+        readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
+    )
+    _write = ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
+    )
+    mcp.tool(annotations=_read_only)(get_creation_template)
+    mcp.tool(annotations=_read_only)(preview_content_update)
+    mcp.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=True
+        )
+    )(update_published_content)
+    mcp.tool(annotations=_write)(upload_media_from_urls)
+    if _settings.is_http:
+        mcp.tool(annotations=_write)(create_upload_link)
+        mcp.tool(annotations=_read_only)(get_uploaded_files)
 
 
 # --------------------------------------------------------------------------- #

@@ -54,6 +54,7 @@ from mcp.server.auth.settings import (
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
+from .dots_accounts import DotsAccounts, DotsLoginError
 from .settings import Settings
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -62,8 +63,12 @@ GOOGLE_SCOPES = "openid email profile"
 
 DEFAULT_ALLOWED_DOMAINS = ("noorahealth.org",)
 CALLBACK_PATH = "/auth/google/callback"
+DOTS_LINK_PATH = "/auth/dots/link"
 DEFAULT_TOKEN_TTL = 3600
 CODE_TTL = 300
+# The DOTS password page: how long it stays usable and how many tries it allows.
+LINK_SESSION_TTL = 600
+LINK_MAX_ATTEMPTS = 5
 
 
 @dataclass(frozen=True)
@@ -137,6 +142,24 @@ class _Pending:
     params: AuthorizationParams
 
 
+@dataclass
+class _LinkSession:
+    """Google login done, waiting on the DOTS password page."""
+
+    pending: _Pending
+    identity: GoogleIdentity
+    expires_at: float
+    attempts: int = 0
+
+
+@dataclass(frozen=True)
+class LinkOutcome:
+    """Result of a DOTS page submission: a redirect, or an error to show on the page."""
+
+    redirect: str | None = None
+    error: str | None = None
+
+
 class GoogleBridgeProvider:
     """An ``OAuthAuthorizationServerProvider`` that delegates login to Google.
 
@@ -156,6 +179,8 @@ class GoogleBridgeProvider:
         access_token_ttl: int = DEFAULT_TOKEN_TTL,
         code_ttl: int = CODE_TTL,
         http_timeout: float = 15.0,
+        dots_accounts: DotsAccounts | None = None,
+        link_url: str | None = None,
     ) -> None:
         self._google_client_id = google_client_id
         self._google_client_secret = google_client_secret
@@ -171,6 +196,17 @@ class GoogleBridgeProvider:
         self._access: dict[str, AccessToken] = {}
         self._refresh: dict[str, RefreshToken] = {}
         self._pending: dict[str, _Pending] = {}
+        self._identities_by_subject: dict[str, GoogleIdentity] = {}
+        self._dots = dots_accounts
+        self._link_url = link_url
+        self._link_sessions: dict[str, _LinkSession] = {}
+
+    @property
+    def dots_accounts(self) -> DotsAccounts | None:
+        return self._dots
+
+    def identity_for_subject(self, subject: str) -> GoogleIdentity | None:
+        return self._identities_by_subject.get(subject)
 
     # --- DCR ---------------------------------------------------------------- #
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
@@ -261,7 +297,59 @@ class GoogleBridgeProvider:
                 ),
                 state=pending.params.state,
             )
+        if self._dots is not None and self._dots.store.get(identity.sub, identity.email) is None:
+            # Not linked yet (or the DOTS token expired): ask for the DOTS password.
+            session = _new_secret()
+            self._link_sessions[session] = _LinkSession(
+                pending=pending, identity=identity,
+                expires_at=time.time() + LINK_SESSION_TTL)
+            return f"{self._link_url}?{urlencode({'session': session})}"
+        return self._finish_login(pending, identity)
+
+    def link_session_email(self, session: str) -> str | None:
+        """The Google email a DOTS page session belongs to, or None if it is not live."""
+        link = self._live_link_session(session)
+        return link.identity.email if link else None
+
+    def _live_link_session(self, session: str) -> _LinkSession | None:
+        link = self._link_sessions.get(session or "")
+        if link is None:
+            return None
+        if link.expires_at < time.time():
+            self._link_sessions.pop(session, None)
+            return None
+        return link
+
+    async def complete_dots_link(
+        self, session: str, password: str | None, skip: bool
+    ) -> LinkOutcome:
+        """Handle the DOTS page: sign in (or skip), then finish the MCP login."""
+        link = self._live_link_session(session)
+        if link is None or self._dots is None:
+            return LinkOutcome(error="This sign-in page has expired. Connect again from Claude.")
+        if skip:
+            self._link_sessions.pop(session, None)
+            return LinkOutcome(redirect=self._finish_login(link.pending, link.identity))
+        if not password:
+            return LinkOutcome(error="Enter your DOTS password, or choose Skip.")
+        link.attempts += 1
+        try:
+            # The email is the verified Google email, never what the form sent.
+            dots_link = await self._dots.login(link.identity.email, password)
+        except DotsLoginError as exc:
+            if link.attempts >= LINK_MAX_ATTEMPTS:
+                self._link_sessions.pop(session, None)
+                return LinkOutcome(error=f"{exc.message} Too many tries: connect again from Claude.")
+            return LinkOutcome(error=exc.message)
+        self._dots.store.put(link.identity.sub, dots_link)
+        self._link_sessions.pop(session, None)
+        return LinkOutcome(redirect=self._finish_login(link.pending, link.identity))
+
+    def _finish_login(self, pending: _Pending, identity: GoogleIdentity) -> str:
+        """Mint our single-use code and return the redirect back to the MCP client."""
+        redirect = str(pending.params.redirect_uri)
         our_code = _new_secret()
+        self._identities_by_subject[identity.sub] = identity
         self._codes[our_code] = AuthorizationCode(
             code=our_code,
             scopes=list(pending.params.scopes or []),
@@ -387,6 +475,7 @@ class AuthComponents:
     provider: GoogleBridgeProvider
     auth_settings: AuthSettings
     callback_path: str
+    dots_link_path: str = DOTS_LINK_PATH
 
 
 def _public_url(settings: Settings) -> str:
@@ -397,7 +486,9 @@ def _public_url(settings: Settings) -> str:
     return f"http://{settings.host}:{settings.port}"
 
 
-def build_auth(settings: Settings) -> AuthComponents | None:
+def build_auth(
+    settings: Settings, dots_accounts: DotsAccounts | None = None
+) -> AuthComponents | None:
     """Assemble the OAuth bridge from env, or return None if it isn't configured.
 
     Enabled only when GOOGLE_CLIENT_ID/SECRET are present. The caller (server.py)
@@ -430,6 +521,8 @@ def build_auth(settings: Settings) -> AuthComponents | None:
         resource_url=resource_url,
         allowed_email_domains=allowed,
         access_token_ttl=ttl,
+        dots_accounts=dots_accounts,
+        link_url=f"{public_url}{DOTS_LINK_PATH}",
     )
     auth_settings = AuthSettings(
         issuer_url=AnyHttpUrl(public_url),

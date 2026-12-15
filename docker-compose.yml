@@ -21,6 +21,19 @@ services:
       KMS_TRANSPORT: streamable-http
       KMS_HOST: 0.0.0.0       # inside the container; only the published port below is reachable
       KMS_PORT: "8900"
+      KMS_CREATE_ENABLED: "1"
+      # Which types the write tools accept; `*` = every type in the registry. Who may
+      # actually publish what is then up to each person's DOTS role (with
+      # KMS_DOTS_LOGIN, writes carry their own token). Override in .env.
+      KMS_CREATE_CONTENT_TYPES: ${KMS_CREATE_CONTENT_TYPES:-programmaticAssetsTemplates,routineVisits}
+      # Field contract: the packaged registry, generated from the platform's form
+      # templates (scripts/build_create_schema.py). Regenerate after a template change.
+      # Per-user DOTS sign-in: set KMS_DOTS_LOGIN=1 and KMS_USER_TOKEN_KEY in .env.
+      # The encrypted per-user tokens live on the volume below, so sign-ins survive
+      # redeploys.
+      KMS_USER_TOKEN_STORE: /data/dots_tokens.enc
+    volumes:
+      - "dots-user-tokens:/data"
     ports:
       # Loopback only — NOT publicly exposed. Your host nginx proxies to http://127.0.0.1:8900.
       # (If nginx runs in this same compose instead, drop this and proxy to http://dots-kms-mcp:8900.)
@@ -32,3 +45,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+volumes:
+  dots-user-tokens:
